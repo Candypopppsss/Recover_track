@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createApp } from "../server/app.mjs";
+import { addDays, dateInZone } from "../server/scheduling.mjs";
 
 const image = await readFile(new URL("./fixtures/prescription-test.png", import.meta.url));
 const medicine = (changes = {}) => ({
@@ -31,6 +32,16 @@ async function setup(t, medicines = [medicine()], uploadStatus = 201) {
     .field("reader", "builtin")
     .attach("file", image, { filename: "fictional-scan.png", contentType: "image/png" })
     .expect(uploadStatus);
+  if (uploadStatus === 201) {
+    // Keep course-count assertions independent of the time this suite runs.
+    // Activation-cutoff behavior is exercised by the ongoing-reminder suite.
+    const stored = await app.locals.store.get("prescription", uploaded.body.id);
+    const tomorrow = addDays(dateInZone(new Date(), "Asia/Kolkata"), 1);
+    stored.plan.startDate = tomorrow;
+    stored.medications.forEach(m => { m.startDate = tomorrow; });
+    await app.locals.store.put("prescription", stored.id, stored, stored.householdId);
+    uploaded.body.plan.startDate = tomorrow;
+  }
   return { app, agent, draft: uploaded.body };
 }
 

@@ -16,8 +16,9 @@ import { z } from "zod";
 import { createStore } from "./store.mjs";
 import { createIntelligenceRequest } from "./intelligence-node.mjs";
 import { visionConfigured } from "./prescription-vision.mjs";
-import { getDailyScheduleWarnings } from "./prescription-parser.mjs";
+import { analyzePrescription, getDailyScheduleWarnings } from "./prescription-parser.mjs";
 import { buildPrescriptionPlan } from "./prescription-plan.mjs";
+import { getPrescriptionDurationStatus } from "./prescription-duration.mjs";
 import {
   newId,
   isoNow,
@@ -27,6 +28,7 @@ import {
   validTimeZone,
   generateDoses,
   projectedStatus,
+  ONGOING_REMINDER_DAYS,
 } from "./scheduling.mjs";
 const scrypt = promisify(scryptCallback);
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -58,9 +60,18 @@ const medSchema = z.object({
   frequency: z.string().trim().max(120).default(""),
   times: timesSchema,
   startDate: dateSchema,
-  durationDays: z.number().int().min(1).max(90),
+  durationDays: z.number().int().min(1).max(90).nullable(),
+  scheduleMode: z.enum(["fixed", "ongoing"]).optional(),
+  noEndDateConfirmed: z.literal(true).optional(),
   color: z.enum(["purple", "green", "amber", "blue"]).default("purple"),
   reviewed: z.literal(true),
+}).superRefine((med, ctx) => {
+  if (med.scheduleMode === "ongoing") {
+    if (med.durationDays !== null || med.noEndDateConfirmed !== true)
+      ctx.addIssue({ code: "custom", path: ["durationDays"], message: "Confirm that this prescription has no written end date before using ongoing reminders." });
+  } else if (med.durationDays === null) {
+    ctx.addIssue({ code: "custom", path: ["durationDays"], message: "Use the written course duration, or explicitly confirm reminders with no written end date." });
+  }
 });
 const settingsSchema = z
   .object({
@@ -656,6 +667,47 @@ export async function createApp(options = {}) {
       await store.put("notification", id, notification, household);
     }
   }
+  async function extendOngoingReminders(household, requestedThrough) {
+    // A calendar request can extend reminder storage, not treatment duration.
+    // Household locking makes rolling extension safe across serverless instances.
+    const candidates = await store.list("medication", household);
+    if (!candidates.some(m => m.scheduleMode === "ongoing" && m.status === "active" && !m.archived)) return;
+    await exclusive(household, async () => {
+      const consent = await store.get("consent", household);
+      if (!consent?.app) return;
+      const patient = await store.get("patient", household);
+      const today = dateInZone(new Date(), patient.timeZone);
+      const target = [
+        [addDays(today, ONGOING_REMINDER_DAYS - 1), requestedThrough || today].sort().at(-1),
+        addDays(today, 89),
+      ].sort()[0];
+      const medications = await store.list("medication", household);
+      const existing = new Set((await store.list("dose", household)).map(d => d.id));
+      for (const med of medications.filter(m => m.scheduleMode === "ongoing" && m.status === "active" && !m.archived)) {
+        if (med.generatedThroughDate && med.generatedThroughDate >= target) continue;
+        const from = [today, med.startDate, med.generatedThroughDate ? addDays(med.generatedThroughDate, 1) : today].sort().at(-1);
+        if (from > target) continue;
+        let doses;
+        try {
+          doses = generateDoses(med, patient.timeZone, { from, to: target });
+        } catch (error) {
+          if (error.status !== 400) throw error;
+          med.reminderIssue = error.message;
+          await store.put("medication", med.id, med, household);
+          continue;
+        }
+        for (const dose of doses) {
+          if (!existing.has(dose.id)) {
+            await store.put("dose", dose.id, dose, household);
+            existing.add(dose.id);
+          }
+        }
+        med.generatedThroughDate = target;
+        delete med.reminderIssue;
+        await store.put("medication", med.id, med, household);
+      }
+    });
+  }
   app.get("/api/doses", async (req, res) => {
     const { from, to } = z
       .object({ from: dateSchema, to: dateSchema })
@@ -664,6 +716,7 @@ export async function createApp(options = {}) {
     if (from > to || (Date.parse(to) - Date.parse(from)) / 86400000 >= 31)
       fail(400, "Choose a date range of 1 to 31 days.");
     const household = req.user.householdId;
+    await extendOngoingReminders(household, to);
     const [patient, settings, records] = await Promise.all([
       store.get("patient", household),
       store.get("settings", household),
@@ -685,6 +738,7 @@ export async function createApp(options = {}) {
   });
   app.get("/api/state", async (req, res) => {
     const household = req.user.householdId;
+    await extendOngoingReminders(household);
     const [
       patient,
       medications,
@@ -719,6 +773,9 @@ export async function createApp(options = {}) {
     const doseRange = doseDates.length
       ? { from: doseDates[0], to: doseDates.at(-1) }
       : null;
+    if (medications.some(m => m.scheduleMode === "ongoing" && m.status === "active" && !m.archived)) {
+      if (doseRange) doseRange.to = [doseRange.to, addDays(today, 89)].sort().at(-1);
+    }
     const doses = rawDoses
       .map((d) => ({ ...d, status: projectedStatus(d, settings.graceMinutes) }))
       .filter((d) => {
@@ -830,6 +887,15 @@ export async function createApp(options = {}) {
       prescriptionId,
       createdAt: isoNow(),
     };
+    if (source === "ocr" || med.scheduleMode === "ongoing") med.monitoringStartedAt = isoNow();
+    if (med.scheduleMode === "ongoing") {
+      if (med.startDate > addDays(today, 89))
+        fail(400, "Choose an ongoing reminder start date within the next 90 calendar days.");
+      const from = [today, med.startDate].sort().at(-1);
+      const to = [addDays(from, ONGOING_REMINDER_DAYS - 1), addDays(today, 89)].sort()[0];
+      med.generatedThroughDate = to;
+      return { med, doses: generateDoses(med, patient.timeZone, { from, to }) };
+    }
     return { med, doses: generateDoses(med, patient.timeZone) };
   }
   async function persistMedication(user, { med, doses }) {
@@ -886,7 +952,9 @@ export async function createApp(options = {}) {
           frequency: z.string().trim().max(120).optional(),
           times: timesSchema.optional(),
           startDate: dateSchema.optional(),
-          durationDays: z.number().int().min(1).max(90).optional(),
+          durationDays: z.number().int().min(1).max(90).nullable().optional(),
+          scheduleMode: z.enum(["fixed", "ongoing"]).optional(),
+          noEndDateConfirmed: z.literal(true).optional(),
           color: z.enum(["purple", "green", "amber", "blue"]).optional(),
         })
         .extend({
@@ -906,9 +974,19 @@ export async function createApp(options = {}) {
       const scheduleWarnings = getDailyScheduleWarnings(updated);
       if (scheduleWarnings.length) fail(400, scheduleWarnings.join(" "));
       const patient = await store.get("patient", req.user.householdId);
+      if (updated.scheduleMode === "ongoing" && updated.startDate > addDays(dateInZone(new Date(), patient.timeZone), 89))
+        fail(400, "Choose an ongoing reminder start date within the next 90 calendar days.");
+      if (updated.status === "active" && original.status !== "active" &&
+          (updated.source === "ocr" || updated.scheduleMode === "ongoing")) updated.monitoringStartedAt = isoNow();
+      if (updated.scheduleMode === "ongoing") {
+        const today = dateInZone(new Date(), patient.timeZone);
+        updated.generatedThroughDate = [addDays([today, updated.startDate].sort().at(-1), ONGOING_REMINDER_DAYS - 1), addDays(today, 89)].sort()[0];
+      } else delete updated.generatedThroughDate;
       const nextDoses =
         updated.status === "active"
-          ? generateDoses(updated, patient.timeZone).filter(
+          ? generateDoses(updated, patient.timeZone, updated.scheduleMode === "ongoing"
+              ? { from: [dateInZone(new Date(), patient.timeZone), updated.startDate].sort().at(-1), to: updated.generatedThroughDate }
+              : {}).filter(
               (d) => Date.parse(d.scheduledAt) > Date.now(),
             )
           : [];
@@ -1263,6 +1341,10 @@ export async function createApp(options = {}) {
         );
       }
       const patient = await store.get("patient", req.user.householdId);
+      // Native OCR supplies text; use the same evidence-aware parser as the
+      // hosted reader so local/Docker scans have identical reminder semantics.
+      if (reader === "builtin" && ["tesseract", "trocr"].includes(output.engine))
+        output.medications = analyzePrescription(String(output.text || "").slice(0, 50_000));
       if (Array.isArray(output.medications) && output.medications.length > 15)
         fail(422, "This image contains more than 15 medications. Scan one prescription or section at a time so none are left out.");
       const colors = ["purple", "green", "amber", "blue"];
@@ -1299,6 +1381,7 @@ export async function createApp(options = {}) {
           times,
           startDate: dateInZone(new Date(), patient.timeZone),
           durationDays: Number.isInteger(m.durationDays) && m.durationDays >= 1 && m.durationDays <= 90 ? m.durationDays : 0,
+          durationStatus: getPrescriptionDurationStatus(m),
           color: colors[i % colors.length],
           sourceText: String(m.sourceText || "").slice(0, 3000),
           missingFields: [
@@ -1357,6 +1440,7 @@ export async function createApp(options = {}) {
           mode: z.literal("automatic"),
           reviewed: z.literal(true),
           acceptSuggestedTimes: z.boolean().optional(),
+          acceptNoEndDateReminders: z.boolean().optional(),
         }).strict().parse(req.body);
         if (draft.plan?.timeZone && draft.plan.timeZone !== patient.timeZone)
           fail(409, "Your timezone changed since this scan. Scan the prescription again to check the schedule.");
@@ -1369,7 +1453,12 @@ export async function createApp(options = {}) {
           fail(400, "This scan is missing clear prescription details or needs a different dosing plan. Scan the complete instructions or ask your caregiver to help.");
         if (plan.requiresTimeAcceptance && confirmation.acceptSuggestedTimes !== true)
           fail(400, "Accept the suggested reminder times before creating this schedule. They are preferences, not clock times read from the prescription.");
-        medications = plan.medications.map(med => medSchema.parse({ ...med, reviewed: true }));
+        if (plan.requiresNoEndDateAcceptance && confirmation.acceptNoEndDateReminders !== true)
+          fail(400, "Confirm that the prescription has no written end date before using ongoing reminders. This does not set a treatment duration.");
+        medications = plan.medications.map(med => medSchema.parse({
+          ...med, reviewed: true,
+          ...(med.scheduleMode === "ongoing" ? { noEndDateConfirmed: true } : {}),
+        }));
         criticalityFlag = !!draft.criticalityFlag;
       } else {
         if (confirmationMode && confirmationMode !== "manual")
@@ -1390,6 +1479,8 @@ export async function createApp(options = {}) {
           fail(400, "Keep the extracted medication linked to its prescription before confirming a daily schedule.");
         if (source?.scheduleSupported === false)
           fail(400, (source.scheduleWarnings || ["This prescription needs a different scheduling plan."]).join(" "));
+        if (med.scheduleMode === "ongoing" && getPrescriptionDurationStatus(source || {}) !== "not_written")
+          fail(400, "An unclear or written course cannot be replaced with ongoing reminders. Check the course instructions before confirming.");
         return prepareMedication(req.user, {
           ...med,
           frequency: med.frequency || source?.frequency || "",
@@ -1402,6 +1493,7 @@ export async function createApp(options = {}) {
       draft.confirmedAt = isoNow();
       draft.confirmationMode = confirmationMode === "automatic" ? "automatic" : "manual";
       draft.suggestedTimesAccepted = confirmationMode === "automatic" && draft.plan?.requiresTimeAcceptance === true && req.body.acceptSuggestedTimes === true;
+      draft.noEndDateRemindersAccepted = confirmationMode === "automatic" && draft.plan?.requiresNoEndDateAcceptance === true && req.body.acceptNoEndDateReminders === true;
       draft.criticalityFlag = criticalityFlag;
       delete draft.text;
       delete draft.medications;
@@ -1410,7 +1502,8 @@ export async function createApp(options = {}) {
       await audit(req.user.householdId, req.user, "prescription.confirmed", {
         recordId: draft.id,
       });
-      res.status(201).json({ medications: created });
+      const scheduled = prepared.flatMap(p => p.doses).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+      res.status(201).json({ medications: created, scheduledDoseCount: scheduled.length, firstScheduledAt: scheduled[0]?.scheduledAt || null });
     }),
   );
   app.post("/api/care-team/invitations", caregiver, async (req, res) => {

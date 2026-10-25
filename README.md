@@ -10,8 +10,10 @@ The public homepage at `/` explains the project and can be read without signing 
 
 Prescription entry starts with a scan and a read-only schedule preview. Complete
 instructions need no typing: check the prepared plan and confirm to create the
-schedule. Suggested reminder times require explicit acceptance. Manual entry
-and editing are separate options; missing medication details are never guessed.
+schedule. When no end date is written, a separate confirmation enables ongoing
+reminders without inventing a treatment duration. Suggested clock times also
+require acceptance. The calendar opens at the first new reminder; earlier doses
+are not marked missed. Manual entry and editing remain separate options.
 
 ## Deploy on Vercel
 

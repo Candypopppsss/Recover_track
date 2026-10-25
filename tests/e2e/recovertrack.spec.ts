@@ -82,7 +82,7 @@ test("manual prescription requires review, creates exact doses, and supports pau
     .click();
   await expect(modal).toBeVisible();
   expect((await state(page)).medications).toHaveLength(4);
-  await modal.getByRole("checkbox").check();
+  await modal.locator(".review-confirmation").getByRole("checkbox").check();
   await modal
     .getByRole("button", { name: "Confirm & create schedule" })
     .click();
@@ -163,12 +163,28 @@ test("actual image OCR prepares a schedule without typing and still requires con
     .getByRole("button", { name: "Confirm & create schedule" })
     .click();
   await expect(modal).not.toBeVisible();
+  await expect(page).toHaveURL(/\/schedule(?:\?date=\d{4}-\d{2}-\d{2})?$/);
+  await expect(
+    page.getByRole("heading", { name: "Medication schedule", level: 1, exact: true }),
+  ).toBeVisible();
   const updated = await state(page);
   expect(updated.medications).toHaveLength(6);
   expect(updated.prescriptions[0].status).toBe("confirmed");
   expect(
     updated.medications.find((m: { name: string }) => m.name === "MED-A").times,
   ).toEqual(["08:00"]);
+  const firstScannedDose = updated.doses.find(
+    (dose: { medicationName: string }) => dose.medicationName === "MED-A",
+  );
+  expect(firstScannedDose).toBeTruthy();
+  const localDay = new Intl.DateTimeFormat("en-CA", {
+    timeZone: updated.patient.timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(firstScannedDose.scheduledAt));
+  const calendarLabel = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC", weekday: "long", month: "long", day: "numeric",
+  }).format(new Date(`${localDay}T12:00:00Z`));
+  await page.getByRole("button", { name: calendarLabel, exact: true }).click();
+  await expect(page.locator(".dose-name").filter({ hasText: "MED-A" })).toBeVisible();
 });
 
 test("patient can record symptoms and doses but cannot change medication plans", async ({

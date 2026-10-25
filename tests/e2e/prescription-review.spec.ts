@@ -40,11 +40,11 @@ test("scan review keeps missing details blank, accepts reminder preferences expl
   await expect(rows.first().getByText("Reminder times chosen here.", { exact: false })).toBeVisible();
   await expect(modal.getByRole("button", { name: "Confirm & create schedule" })).toBeDisabled();
   await modal.getByRole("button", { name: "I checked all medication details", exact: true }).click();
-  await expect(rows.first().getByRole("checkbox")).toBeChecked();
-  await expect(rows.nth(1).getByRole("checkbox")).toBeChecked();
+  await expect(rows.first().locator(".review-confirmation").getByRole("checkbox")).toBeChecked();
+  await expect(rows.nth(1).locator(".review-confirmation").getByRole("checkbox")).toBeChecked();
   await rows.first().getByLabel("Strength", { exact: true }).fill("12 mg");
-  await expect(rows.first().getByRole("checkbox")).not.toBeChecked();
-  await expect(rows.nth(1).getByRole("checkbox")).toBeChecked();
+  await expect(rows.first().locator(".review-confirmation").getByRole("checkbox")).not.toBeChecked();
+  await expect(rows.nth(1).locator(".review-confirmation").getByRole("checkbox")).toBeChecked();
   await expect(modal.locator("details.raw-text")).not.toHaveAttribute("open", "");
   await modal.getByText("Compare with your prescription image", { exact: true }).click();
   const sourceImage = modal.getByRole("img", { name: "Your uploaded prescription for checking extracted details" });

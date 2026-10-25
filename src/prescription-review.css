@@ -52,6 +52,9 @@
 .prescription-plan-confirmation { display: grid; gap: 17px; padding: 18px; background: #fafafa; border: 1px solid var(--border, #e5e5e5); border-radius: 9px; }
 .prescription-plan-confirmation .check-row { font-size: 13px; }
 .prescription-original-plan { justify-self: start; }
+.prescription-ongoing-note { margin: -2px 0 16px; color: var(--muted, #666666); font-size: 12px; line-height: 1.7; }
+.prescription-no-end-date { padding: 14px; margin: 0 0 18px; background: #fafafa; border: 1px solid var(--border, #e5e5e5); border-radius: 9px; font-size: 12px; }
+.prescription-no-end-date input { flex-shrink: 0; }
 @media (max-width: 600px) {
   .prescription-scan-summary .upload-state .badge { display: inline-flex; margin-top: 6px; }
   .prescription-review-all .button { width: 100%; }

@@ -2,7 +2,9 @@ export interface ReviewFields {
   name?: string;
   strength?: string;
   dose?: string;
-  durationDays?: number | string;
+  durationDays?: number | string | null;
+  scheduleMode?: "fixed" | "ongoing";
+  noEndDateConfirmed?: boolean;
   times?: string[];
 }
 
@@ -12,7 +14,8 @@ export function missingPrescriptionFields(draft: ReviewFields): string[] {
   if (!draft.strength?.trim()) missing.push("strength");
   if (!draft.dose?.trim()) missing.push("amount per dose");
   const days = Number(draft.durationDays);
-  if (!Number.isInteger(days) || days < 1 || days > 90)
+  const ongoingConfirmed = draft.scheduleMode === "ongoing" && draft.durationDays === null && draft.noEndDateConfirmed === true;
+  if (!ongoingConfirmed && (!Number.isInteger(days) || days < 1 || days > 90))
     missing.push("duration");
   if (!draft.times?.length || draft.times.some((time) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))
     missing.push("daily times");

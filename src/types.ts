@@ -26,7 +26,9 @@ export interface Medication {
   frequency?: string;
   times: string[];
   startDate: string;
-  durationDays: number;
+  durationDays: number | null;
+  scheduleMode?: "fixed" | "ongoing";
+  reminderIssue?: string;
   color: Color;
   status: "active" | "paused" | "completed";
   source: string;

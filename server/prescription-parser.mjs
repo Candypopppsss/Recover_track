@@ -1,5 +1,6 @@
 // Extract only instructions represented in the OCR text. Recognition confidence
 // never makes a medicine name or an omitted instruction safe to guess.
+import { getPrescriptionDurationStatus } from "./prescription-duration.mjs";
 const NUMBER = String.raw`\d+(?:\.\d+)?`;
 const UNIT = String.raw`(?:mcg|μg|µg|ug|mg|g|ml|iu|units?)`;
 const STRENGTH = new RegExp(
@@ -18,6 +19,9 @@ const FORM_PREFIX = /^(?:(?:\d+[.)]|[-•*])\s*)?(?:tab(?:let)?|cap(?:sule)?|syr
 const NAME_PREFIX = /^\s*(?:(?:\d+[.)]|[-•*])\s*)?(?:(?:tab(?:let)?|cap(?:sule)?|syrup|syp|inj(?:ection)?|T(?=\.)|C(?=\.))\.?\s+)?/i;
 const NO_NAME = /^(?:patient|doctor|dr|date|address|hospital|clinic|medical\s+cent(?:re|er)|age|name|prescription|rx|take|use|apply|continue|instructions|frequency|duration|morning|afternoon|evening|night|for|after|before|once|twice|three|every|signature|registration|licen[cs]e|phone|mobile|diagnosis|history|blood\s+pressure|bp|pulse|weight|height)\b/i;
 const stripSeparators = (value) => value.replace(/^[ |,;:\-–]+|[ |,;:\-–]+$/g, "");
+const durationNeedsReview = (sourceText) => getPrescriptionDurationStatus({
+  sourceText, durationDays: null, durationStatus: "not_written",
+}) === "unclear";
 
 function explicitTimes(text) {
   const times = [];
@@ -44,7 +48,8 @@ function groupsFromText(text) {
       // A meal instruction is a continuation; a patient/header line is not.
       if (current && (/^(?:after|before|with|without)\s+(?:food|meals?|breakfast|lunch|dinner|water)/i.test(line) ||
           /^(?:morning|afternoon|evening|night|at\s+night|once|twice|three|four|daily|every|for|take)\b/i.test(line) &&
-          (FREQUENCY.test(line) || DURATION.test(line) || DOSE.test(line)))) {
+          (FREQUENCY.test(line) || DURATION.test(line) || DOSE.test(line) || durationNeedsReview(line)) ||
+          /^(?:duration|course\s+length|until|till|stop|stopping|discontinue|discontinuing|end\s*date)\b/i.test(line))) {
         current.lines.push(line);
       } else current = null;
       continue;
@@ -55,7 +60,7 @@ function groupsFromText(text) {
     if (namedBeforeStrength || namedStart) {
       current = { lines: [line] };
       groups.push(current);
-    } else if (current && (DOSE.test(line) || DURATION.test(line) || FREQUENCY.test(line) || DOSE_PATTERN.test(line) || strength || explicitTimes(line).length)) {
+    } else if (current && (DOSE.test(line) || DURATION.test(line) || FREQUENCY.test(line) || DOSE_PATTERN.test(line) || strength || explicitTimes(line).length || durationNeedsReview(line))) {
       current.lines.push(line);
     } else current = null;
   }
@@ -196,6 +201,10 @@ export function analyzePrescription(text) {
     return {
       ...medication,
       sourceText,
+      durationStatus: getPrescriptionDurationStatus({
+        ...medication, sourceText,
+        durationStatus: medication.durationDays === null ? "not_written" : undefined,
+      }),
       missingFields,
       scheduleHints: { dosesPerDay, intervalHours, asNeeded, nonDaily, dosePattern, exactTimes: medication.times.length > 0 },
       warnings,

@@ -93,6 +93,19 @@ test("a fully explicit daily prescription can be ready for human confirmation", 
   assert.match(med.sourceText, /MED-A/);
 });
 
+test("built-in analysis distinguishes clean undated instructions from unread or unsupported durations", () => {
+  const [undated] = analyzePrescription("MED-A 10mg 1 tab BID");
+  assert.equal(undated.durationDays, null);
+  assert.equal(undated.durationStatus, "not_written");
+  assert.equal(undated.reviewRequired, true);
+  for (const directive of ["for seven days", "for [unclear] days", "for 180 days", "until next review", "duration: unreadable"])
+    for (const separator of [" ", "\n"]) {
+      const [med] = analyzePrescription(`MED-A 10mg 1 tab BID${separator}${directive}`);
+      assert.equal(med.durationStatus, "unclear", `${separator === " " ? "single line" : "wrapped"}: ${directive}`);
+    }
+  assert.equal(analyzePrescription("MED-A 10mg 1 tab BID for 5 days")[0].durationStatus, "written");
+});
+
 test("fixed daily schedule guard rejects as-needed, non-daily and variable dose instructions", () => {
   for (const frequency of ["PRN", "SOS", "QOD", "weekly", "twice weekly", "monthly", "every 7 days", "1-0-2", "every 5 hours", "every 48 hours"]) {
     assert.ok(getDailyScheduleWarnings({ frequency, dose: "1 tablet", times: ["08:00", "20:00"] }).length, frequency);

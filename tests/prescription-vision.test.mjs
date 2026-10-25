@@ -78,6 +78,39 @@ test("missing clock time and course duration stay absent rather than using typic
   assert.equal(result.medications[0].durationDays, null);
   assert.ok(result.medications[0].uncertainFields.includes("times"));
   assert.ok(result.medications[0].uncertainFields.includes("durationDays"));
+  assert.equal(result.medications[0].durationStatus, "unclear");
+});
+
+test("vision distinguishes a legible absent end date without inventing treatment duration", async () => {
+  const medicine = baseMedicine({ sourceText: "MED-A 10 mg 1 tab BID", instructions: null,
+    times: [], durationDays: null, durationStatus: "not_written", uncertainFields: ["durationDays"] });
+  const result = await call({ fetchImpl: mockReader(medicine, (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.match(body.systemInstruction.parts[0].text, /cropped or incomplete instructions/);
+    assert.ok(body.generationConfig.responseSchema.properties.medications.items.required.includes("durationStatus"));
+  }) });
+  assert.equal(result.medications[0].durationDays, null);
+  assert.equal(result.medications[0].durationStatus, "not_written");
+  assert.equal(result.medications[0].reviewRequired, true);
+});
+
+test("unreadable, unsupported, contradictory or ungrounded duration status cannot enable undated reminders", async () => {
+  for (const changes of [
+    { sourceText: "MED-A 10 mg 1 tab BID for [unclear] days", durationStatus: "not_written", durationDays: null },
+    { sourceText: "MED-A 10 mg 1 tab BID for 180 days", durationStatus: "not_written", durationDays: null },
+    { sourceText: "MED-A 10 mg 1 tab BID for seven days", durationStatus: "not_written", durationDays: null },
+    { sourceText: "MED-A 10 mg 1 tab BID", durationStatus: "unclear", durationDays: null },
+    { sourceText: "MED-A 10 mg 1 tab BID for 5 days", durationStatus: "not_written", durationDays: 5 },
+  ]) {
+    const result = await call({ fetchImpl: mockReader(baseMedicine({ instructions: null, times: [], ...changes })) });
+    assert.equal(result.medications[0].durationStatus, "unclear", changes.sourceText);
+    assert.equal(result.medications[0].durationDays, null);
+  }
+  const medication = baseMedicine({ instructions: null, times: [], durationDays: null, durationStatus: "not_written" });
+  const result = await call({ fetchImpl: async () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{
+    text: JSON.stringify({ text: "NO MEDICATION SOURCE", medications: [medication] }),
+  }] } }] }) });
+  assert.equal(result.medications[0].durationStatus, "unclear");
 });
 
 test("unused response-wrapper fields cannot override validated medication data or required review", async () => {

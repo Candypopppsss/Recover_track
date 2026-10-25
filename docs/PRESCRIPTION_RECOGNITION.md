@@ -3,15 +3,23 @@
 The default flow is **scan → check the prepared schedule → confirm**. Complete
 prescriptions need no typing. The app displays medication amounts, course
 lengths and dose times as a read-only preview. Manual entry and editing remain
-separate options. Missing durations, strengths, amounts or illegible names
-block automatic creation and can be checked through a clearer photo or with
-help from a caregiver.
+separate options. A legible prescription with no written end date can use
+explicitly accepted ongoing reminders without entering a course length. A
+written but unreadable duration remains blocked, as do unreadable strengths,
+amounts and medicine names.
 
 When a clear daily frequency is written without clock times, a separate plan
 can propose reminder preferences. They are labelled as suggestions and require
 explicit acceptance. The extracted source fields stay unchanged. The API builds
 the schedule from the stored extraction after confirmation; it does not trust
 medication values supplied by the automatic-confirmation client.
+
+Ongoing reminders store a null treatment duration. The 30-day rolling calendar
+is an application window, not a prescription to keep taking medicine for 30
+days. Opening the app or calendar renews reminders while the medication remains
+active and app processing consent is enabled. Pause or archive stops future
+entries. The confirmation opens the calendar at the first new reminder, and
+doses before enrollment are not invented as missed history.
 
 ## Built-in reader
 

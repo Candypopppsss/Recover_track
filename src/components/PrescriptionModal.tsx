@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Check,
   FileImage,
@@ -15,7 +16,7 @@ import {
   Clock3,
 } from "lucide-react";
 import { api, post, patch } from "../api";
-import { todayInZone, useApp } from "../context";
+import { dateInZone, todayInZone, useApp } from "../context";
 import type { Color, Medication } from "../types";
 import { Modal, Spinner } from "./ui";
 import {
@@ -32,7 +33,9 @@ interface Draft {
   instructions: string;
   times: string[];
   startDate: string;
-  durationDays: number | string;
+  durationDays: number | string | null;
+  scheduleMode: "fixed" | "ongoing";
+  noEndDateConfirmed: boolean;
   color: Color;
   reviewed: boolean;
   frequency?: string;
@@ -61,7 +64,8 @@ interface PlanMedication {
   frequency: string;
   color: Color;
   startDate: string;
-  durationDays: number;
+  durationDays: number | null;
+  scheduleMode: "fixed" | "ongoing";
   times: string[];
   timeSource: "prescription" | "suggested" | "missing";
   missingFields: string[];
@@ -72,6 +76,8 @@ interface ScanPlan {
   medications: PlanMedication[];
   ready: boolean;
   requiresTimeAcceptance: boolean;
+  requiresNoEndDateAcceptance: boolean;
+  reminderHorizonDays: number;
   missingFieldCount: number;
   medicationCount: number;
   dailyDoseCount: number;
@@ -101,6 +107,7 @@ export default function PrescriptionModal({
   medication?: Medication;
 }) {
   const { state, refresh, notify } = useApp();
+  const navigate = useNavigate();
   const today = todayInZone(state.patient.timeZone);
   const blank = (): Draft => ({
     name: "",
@@ -110,6 +117,8 @@ export default function PrescriptionModal({
     times: [""],
     startDate: today,
     durationDays: "",
+    scheduleMode: "fixed",
+    noEndDateConfirmed: false,
     color: "purple",
     reviewed: false,
   });
@@ -117,7 +126,7 @@ export default function PrescriptionModal({
     medication ? "manual" : "upload",
   );
   const [drafts, setDrafts] = useState<Draft[]>(
-    medication ? [{ ...medication, reviewed: false }] : [blank()],
+    medication ? [{ ...blank(), ...medication, durationDays: medication.durationDays ?? "", scheduleMode: "fixed", noEndDateConfirmed: false, reviewed: false }] : [blank()],
   );
   const [upload, setUpload] = useState<UploadResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,6 +137,7 @@ export default function PrescriptionModal({
   const [useHandwriting, setUseHandwriting] = useState(false);
   const [planReviewed, setPlanReviewed] = useState(false);
   const [acceptedSuggestedTimes, setAcceptedSuggestedTimes] = useState(false);
+  const [acceptedNoEndDateReminders, setAcceptedNoEndDateReminders] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const uploadRequest = useRef<AbortController | null>(null);
@@ -149,12 +159,25 @@ export default function PrescriptionModal({
   const hasUnsupportedSchedule = drafts.some((draft) => draft.scheduleSupported === false);
   const plan = upload?.plan;
   const canCreatePlan = !!plan?.ready && planReviewed &&
-    (!plan.requiresTimeAcceptance || acceptedSuggestedTimes);
+    (!plan.requiresTimeAcceptance || acceptedSuggestedTimes) &&
+    (!plan.requiresNoEndDateAcceptance || acceptedNoEndDateReminders);
+  function resetPlanAcceptance() {
+    setPlanReviewed(false);
+    setAcceptedSuggestedTimes(false);
+    setAcceptedNoEndDateReminders(false);
+  }
+  function resetDraftAcceptance() {
+    setDrafts((items) => items.map((item) => ({
+      ...item, reviewed: false, noEndDateConfirmed: false,
+      ...(item.scheduleMode === "ongoing" ? { scheduleMode: "fixed" as const, durationDays: "" } : {}),
+    })));
+  }
   function update(
     index: number,
     field: keyof Draft,
     value: Draft[keyof Draft],
   ) {
+    resetPlanAcceptance();
     setDrafts((items) =>
       items.map((item, i) =>
         i === index
@@ -167,6 +190,16 @@ export default function PrescriptionModal({
           : item,
       ),
     );
+  }
+  function chooseNoEndDate(index: number, checked: boolean) {
+    resetPlanAcceptance();
+    setDrafts((items) => items.map((item, i) => i === index ? {
+      ...item,
+      scheduleMode: checked ? "ongoing" : "fixed",
+      durationDays: checked ? null : "",
+      noEndDateConfirmed: checked,
+      reviewed: false,
+    } : item));
   }
   async function readFile(file?: File) {
     if (!file) return;
@@ -188,8 +221,7 @@ export default function PrescriptionModal({
     previewUrl.current = URL.createObjectURL(file);
     setPreview(previewUrl.current);
     setUpload(null);
-    setPlanReviewed(false);
-    setAcceptedSuggestedTimes(false);
+    resetPlanAcceptance();
     setDrafts([]);
     setMode("upload");
     setBusy(true);
@@ -214,6 +246,8 @@ export default function PrescriptionModal({
               startDate: m.startDate || today,
               times: m.times?.length ? m.times : [""],
               durationDays: m.durationDays || "",
+              scheduleMode: "fixed",
+              noEndDateConfirmed: false,
               reviewed: false,
               timeSource: m.times?.length ? "prescription" : undefined,
             }))
@@ -227,20 +261,24 @@ export default function PrescriptionModal({
     }
   }
   async function createScanSchedule() {
-    if (!upload || !plan?.ready || !planReviewed || (plan.requiresTimeAcceptance && !acceptedSuggestedTimes)) {
-      setError("Check the complete plan and accept any suggested reminder times before creating the schedule.");
+    if (!upload || !canCreatePlan) {
+      setError("Check the complete plan and accept its reminder preferences before creating the schedule.");
       return;
     }
     setError("");
     setBusy(true);
     try {
-      await post(`/prescriptions/${upload.id}/confirm`, {
+      const result = await post<{ medications: Medication[]; scheduledDoseCount?: number; firstScheduledAt?: string }>(`/prescriptions/${upload.id}/confirm`, {
         mode: "automatic", reviewed: true,
         acceptSuggestedTimes: acceptedSuggestedTimes,
+        acceptNoEndDateReminders: acceptedNoEndDateReminders,
       });
       await refresh();
       notify("Your prescription is confirmed and the schedule is ready.");
       onClose();
+      navigate(result.firstScheduledAt
+        ? `/schedule?date=${dateInZone(result.firstScheduledAt, state.patient.timeZone)}`
+        : "/schedule");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -259,6 +297,10 @@ export default function PrescriptionModal({
       );
       return;
     }
+    if (drafts.some((draft) => missingPrescriptionFields(draft).length)) {
+      setError("Check every required field. Enter the written duration, or confirm that no end date is written to use ongoing reminders.");
+      return;
+    }
     setError("");
     setBusy(true);
     const payload = drafts.map((d) => ({
@@ -268,7 +310,9 @@ export default function PrescriptionModal({
       dose: d.dose,
       instructions: d.instructions,
       startDate: d.startDate,
-      durationDays: Number(d.durationDays),
+      durationDays: d.scheduleMode === "ongoing" ? null : Number(d.durationDays),
+      scheduleMode: d.scheduleMode,
+      ...(d.scheduleMode === "ongoing" ? { noEndDateConfirmed: d.noEndDateConfirmed } : {}),
       color: d.color,
       times: [...new Set(d.times)].sort(),
       reviewed: true,
@@ -374,7 +418,7 @@ export default function PrescriptionModal({
           <button
             className={mode === "upload" ? "active" : ""}
             disabled={busy}
-            onClick={() => setMode("upload")}
+            onClick={() => { resetPlanAcceptance(); resetDraftAcceptance(); setMode("upload"); }}
           >
             <ScanLine size={17} />
             Scan a prescription
@@ -383,6 +427,8 @@ export default function PrescriptionModal({
             className={mode === "manual" ? "active" : ""}
             disabled={busy}
             onClick={() => {
+              resetPlanAcceptance();
+              resetDraftAcceptance();
               setDrafts((items) => items.length ? items : [blank()]);
               setMode("manual");
             }}
@@ -462,9 +508,12 @@ export default function PrescriptionModal({
             <div className="prescription-plan-facts">
               <span><CalendarDays size={15} /> Starts {planDate(plan.startDate)}</span>
               <span><Clock3 size={15} /> {plan.timeZone}</span>
-              {plan.ready && <span>{plan.totalDoseCount} scheduled doses across the course</span>}
+              {plan.ready && <span>{plan.requiresNoEndDateAcceptance
+                ? `${plan.totalDoseCount} reminders prepared · ongoing plans roll forward ${plan.reminderHorizonDays} days at a time`
+                : `${plan.totalDoseCount} scheduled doses across the course`}</span>}
             </div>
           )}
+          {plan.medicationCount > 0 && <p className="prescription-ongoing-note">Reminders begin with the next scheduled dose. Earlier doses are not marked missed.</p>}
           {preview && (
             <details className="prescription-source">
               <summary>Compare with your prescription image</summary>
@@ -490,10 +539,11 @@ export default function PrescriptionModal({
                 </div>
                 <dl className="prescription-plan-details">
                   <div><dt>Amount per dose</dt><dd>{item.dose || "Not read"}</dd></div>
-                  <div><dt>Course</dt><dd>{item.durationDays ? `${item.durationDays} day${item.durationDays === 1 ? "" : "s"}` : "Not specified or not read"}</dd></div>
+                  <div><dt>Course</dt><dd>{item.scheduleMode === "ongoing" ? "No end date written" : item.durationDays ? `${item.durationDays} day${item.durationDays === 1 ? "" : "s"}` : "Not specified or not read"}</dd></div>
                   {item.frequency && <div><dt>Frequency</dt><dd>{frequencyLabel(item.frequency)}</dd></div>}
                   {item.instructions && <div><dt>Instructions</dt><dd>{item.instructions}</dd></div>}
                 </dl>
+                {item.scheduleMode === "ongoing" && <p className="prescription-ongoing-note"><span>Reminders continue until paused.</span>{" "}This reminder setting does not prescribe how long to take the medication. Check the original prescription and your care team’s stopping instructions.</p>}
                 <div className="prescription-plan-times">
                   <span>{item.timeSource === "suggested" ? "Suggested reminder times" : "Prescribed times"}</span>
                   {item.times.length ? <div>{item.times.map((time) => <time key={time} dateTime={time}>{clockLabel(time)}</time>)}</div>
@@ -511,6 +561,10 @@ export default function PrescriptionModal({
                 <input type="checkbox" aria-label="Use these suggested reminder times" checked={acceptedSuggestedTimes} disabled={busy} onChange={(event) => setAcceptedSuggestedTimes(event.target.checked)} />
                 <span><strong>Use these suggested reminder times</strong><br />These clock times were proposed by RecoverTrack, not written on the prescription. Check that they fit the prescribed instructions.</span>
               </label>}
+              {plan.requiresNoEndDateAcceptance && <label className="check-row">
+                <input type="checkbox" aria-label="Use ongoing reminders for prescriptions with no end date" checked={acceptedNoEndDateReminders} disabled={busy} onChange={(event) => setAcceptedNoEndDateReminders(event.target.checked)} />
+                <span><strong>Use ongoing reminders for prescriptions with no end date</strong><br />I checked that no end date is written. Keep reminders running until I pause them; this does not set a treatment duration.</span>
+              </label>}
               <label className="check-row">
                 <input type="checkbox" checked={planReviewed} disabled={busy} onChange={(event) => setPlanReviewed(event.target.checked)} />
                 <span>I checked this plan against the prescription</span>
@@ -522,7 +576,7 @@ export default function PrescriptionModal({
               <ScanLine size={15} />{plan.medicationCount ? "Scan another image" : "Try another image"}
             </button>
             <button type="button" className="button ghost small" disabled={busy} onClick={() => {
-              setPlanReviewed(false);setAcceptedSuggestedTimes(false);setError("");
+              resetPlanAcceptance();resetDraftAcceptance();setError("");
               setDrafts((items) => items.length ? items : [blank()]);setMode("manual");
             }}><PencilLine size={15} />{plan.medicationCount ? "Edit details" : "Enter details manually"}</button>
           </div>
@@ -546,7 +600,7 @@ export default function PrescriptionModal({
                 </span>
               </div>
               {plan && <button type="button" className="button ghost small prescription-original-plan" disabled={busy} onClick={() => {
-                setPlanReviewed(false);setAcceptedSuggestedTimes(false);setError("");setMode("preview");
+                resetPlanAcceptance();resetDraftAcceptance();setError("");setMode("preview");
               }}>Use original scan plan</button>}
               {hasDrafts && (
                 <p className="review-warning">
@@ -683,9 +737,10 @@ export default function PrescriptionModal({
                     type="number"
                     min={1}
                     max={90}
-                    required
-                    value={draft.durationDays}
-                    data-missing={Boolean(upload && !draft.durationDays)}
+                    required={draft.scheduleMode !== "ongoing"}
+                    disabled={draft.scheduleMode === "ongoing"}
+                    value={draft.durationDays ?? ""}
+                    data-missing={Boolean(upload && draft.scheduleMode !== "ongoing" && !draft.durationDays)}
                     onChange={(e) =>
                       update(index, "durationDays", e.target.value)
                     }
@@ -693,6 +748,12 @@ export default function PrescriptionModal({
                   />
                 </label>
               </div>
+              <label className="check-row prescription-no-end-date">
+                <input type="checkbox" aria-label="No written end date" checked={draft.noEndDateConfirmed} disabled={busy}
+                  onChange={(event) => chooseNoEndDate(index, event.target.checked)} />
+                <span><strong>No written end date</strong><br />I checked the original prescription. Use ongoing reminders until paused; this does not set how long treatment should continue.</span>
+              </label>
+              {medication?.scheduleMode === "ongoing" && !draft.noEndDateConfirmed && <p className="prescription-time-source">This medication currently uses ongoing reminders. Confirm “No written end date” again to keep that reminder setting, or enter a written duration.</p>}
               <label className="field">
                 Daily dose times <span>({state.patient.timeZone})</span>
               </label>
@@ -786,8 +847,9 @@ export default function PrescriptionModal({
                   required
                 />
                 <span>
-                  I checked the name, strength, dose, times and duration against
-                  the original prescription.
+                  {draft.scheduleMode === "ongoing"
+                    ? "I checked the name, strength, dose and times against the original prescription, and confirmed no end date is written."
+                    : "I checked the name, strength, dose, times and duration against the original prescription."}
                 </span>
               </label>
             </section>

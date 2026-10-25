@@ -152,7 +152,7 @@ export default function Medications() {
                       <CalendarDays size={15} />
                       <span>
                         {formatDate(m.startDate)} <span>·</span>{" "}
-                        {m.durationDays} days
+                        {m.scheduleMode === "ongoing" ? "Ongoing reminders · no end date written" : m.durationDays === null ? "Duration not specified" : `${m.durationDays} days`}
                       </span>
                     </div>
                     <div>
@@ -166,13 +166,16 @@ export default function Medications() {
                       </span>
                     </div>
                   </div>
+                  {m.scheduleMode === "ongoing" && m.reminderIssue && <p className="review-warning" role="status">Ongoing reminders need attention: {m.reminderIssue}</p>}
                   <div className="medication-footer">
                     <span className="medication-plan-note">
                       {m.status === "paused"
                         ? "Schedule paused"
                         : m.status === "completed"
                           ? "Course completed"
-                          : "Reviewed plan"}
+                          : m.scheduleMode === "ongoing"
+                            ? "Reminders continue until paused"
+                            : "Reviewed plan"}
                     </span>
                     {writable && (
                       <div>

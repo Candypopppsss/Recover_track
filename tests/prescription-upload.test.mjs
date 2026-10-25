@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createApp } from "../server/app.mjs";
-import { dateInZone } from "../server/scheduling.mjs";
+import { addDays, dateInZone } from "../server/scheduling.mjs";
 
 const image = await readFile(new URL("./fixtures/prescription-test.png", import.meta.url));
 const candidate = (changes = {}) => ({
@@ -14,11 +14,11 @@ const candidate = (changes = {}) => ({
   sourceText: "MED-UP-A 10 mg 1 tablet BID for 3 days", ...changes,
 });
 const confirmed = (changes = {}) => ({
-  ...candidate(), startDate: dateInZone(new Date(), "Asia/Kolkata"),
+  ...candidate(), startDate: addDays(dateInZone(new Date(), "Asia/Kolkata"), 1),
   times: ["08:00", "20:00"], color: "green", reviewed: true, ...changes,
 });
 
-async function setup(t, initialCandidates = [candidate()]) {
+async function setup(t, initialCandidates = [candidate()], engine = "fictional-integration-fixture") {
   const dir = await mkdtemp(path.join(tmpdir(), "recovertrack-upload-"));
   let candidates = initialCandidates;
   const ocrCalls = [];
@@ -28,7 +28,7 @@ async function setup(t, initialCandidates = [candidate()]) {
       if (url.endsWith("/ocr")) {
         ocrCalls.push({ reader: options.body.get("reader"), consent: options.body.get("externalProcessingConsent") });
         return Response.json({
-          engine: "fictional-integration-fixture", text: candidates.map((med) => med.sourceText || "").join("\n"),
+          engine, text: candidates.map((med) => med.sourceText || "").join("\n"),
           criticalityFlag: true, confidenceScore: 0.8, medications: candidates,
         });
       }
@@ -62,6 +62,16 @@ test("prescription reader capabilities require an authenticated caregiver", asyn
   const patient = request.agent(app);
   await patient.post("/api/auth/demo").send({ role: "patient" }).expect(201);
   await patient.get("/api/prescriptions/capabilities").expect(403);
+});
+
+test("native OCR uses evidence-aware parsing for a legible prescription with no written end date", async (t) => {
+  const { agent } = await setup(t, [candidate({ durationDays: null, sourceText: "MED-UP-A 10 mg 1 tablet BID" })], "tesseract");
+  const uploaded = await upload(agent).expect(201);
+  assert.equal(uploaded.body.medications[0].durationStatus, "not_written");
+  assert.equal(uploaded.body.plan.ready, true);
+  assert.equal(uploaded.body.plan.requiresNoEndDateAcceptance, true);
+  assert.equal(uploaded.body.plan.medications[0].durationDays, null);
+  assert.equal((await agent.get("/api/state").expect(200)).body.doses.length, 0);
 });
 
 test("invalid readers and unconsented or unconfigured external reading are rejected before OCR", async (t) => {

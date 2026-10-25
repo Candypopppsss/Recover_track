@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   CalendarDays,
   ChevronLeft,
@@ -26,8 +27,15 @@ interface WeekRange {
 export default function Schedule() {
   const { state } = useApp();
   const today = todayInZone(state.patient.timeZone);
-  const [selected, setSelected] = useState(today);
-  const [weekOffset, setWeekOffset] = useState(0);
+  const [searchParams] = useSearchParams();
+  const requestedDate = searchParams.get("date");
+  const focusDate = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) &&
+    !Number.isNaN(Date.parse(requestedDate)) && new Date(`${requestedDate}T00:00:00Z`).toISOString().slice(0, 10) === requestedDate &&
+    requestedDate >= (state.doseRange?.from || today) && requestedDate <= (state.doseRange?.to || today)
+    ? requestedDate : today;
+  const [selected, setSelected] = useState(focusDate);
+  const [weekOffset, setWeekOffset] = useState(() =>
+    Math.floor(((Date.parse(focusDate) - Date.parse(today)) / 86400000 + 3) / 7));
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [week, setWeek] = useState<(WeekRange & { doses: Dose[] }) | null>(
@@ -51,6 +59,10 @@ export default function Schedule() {
     0,
     weekForDate(state.doseRange?.to ?? courseDates.at(-1) ?? today),
   );
+  useEffect(() => {
+    setSelected(focusDate);
+    setWeekOffset(weekForDate(focusDate));
+  }, [focusDate, today, state.patient.id, state.patient.timeZone]);
   useEffect(() => {
     const bounded = Math.max(firstWeek, Math.min(lastWeek, weekOffset));
     if (bounded !== weekOffset) {

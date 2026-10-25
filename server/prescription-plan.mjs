@@ -1,5 +1,6 @@
 import { getDailyScheduleWarnings } from "./prescription-parser.mjs";
-import { addDays, localDateTimeToUTC, validDate, validTimeZone } from "./scheduling.mjs";
+import { getPrescriptionDurationStatus } from "./prescription-duration.mjs";
+import { addDays, localDateTimeToUTC, validDate, validTimeZone, ONGOING_REMINDER_DAYS } from "./scheduling.mjs";
 
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const UNCLEAR = /\[(?:unclear|illegible|\?)\]|\b(?:unreadable|illegible)\b/i;
@@ -11,6 +12,15 @@ const DATE_OR_DAY = String.raw`(?:today|tomorrow|tonight|(?:next\s+)?(?:day|week
 const START_DIRECTIVE = new RegExp(String.raw`\b(?:(?:start(?:ing)?|begin(?:ning)?|commence|commencing)\s+(?:(?:all\s+)?(?:medicines?|medications?|meds?|tablets?|capsules?|treatment|course)\s+)?(?:(?:on|from|after)\s+|date\s*:\s*)?${DATE_OR_DAY}|from\s+(?:tomorrow|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?))\b`, "i");
 const DOSE_AMOUNT = String.raw`(?:\d+(?:\s*\/\s*\d+|\.\d+)?|half|one|two|three|four|½|¼|¾)\s*(?:tablets?|tabs?|capsules?|caps?|ml|drops?|puffs?|units?|mcg|mg|g)\b`;
 const STAGED_DOSE = new RegExp(String.raw`${DOSE_AMOUNT}[\s\S]{0,100}\b(?:then|followed\s+by|after\s+that)\b[\s\S]{0,60}${DOSE_AMOUNT}`, "i");
+const GLOBAL_MEDICATION_SCOPE = /\b(?:all|both)(?:\s+of)?\s+(?:the\s+)?(?:above\s+)?(?:medications?|medicines?|meds?|drugs?|tablets?|capsules?)\b/i;
+const GLOBAL_COURSE_HINT = /\b(?:duration|course\s+(?:length|duration)|until|till|stop(?:ping)?|discontinu(?:e|ing)|end\s*date)\b|\bfor\s*(?:\d|one\b|two\b|three\b|four\b|five\b|six\b|seven\b|eight\b|nine\b|ten\b|a\s+(?:day|week|month|year)\b|an\s+hour\b|\[?(?:unclear|illegible)\b|\?)|\b\d+\s*(?:days?|weeks?|months?|years?)\b/i;
+
+function hasGlobalCourseDirective(value) {
+  // A different medication's duration elsewhere in the document is not a
+  // shared end date. Require global scope and a course hint in the same clause.
+  return value.split(/[\r\n;]+|[.!](?:\s|$)/).some(clause =>
+    GLOBAL_MEDICATION_SCOPE.test(clause) && GLOBAL_COURSE_HINT.test(clause));
+}
 
 function directiveWarnings(value) {
   const warnings = [];
@@ -47,6 +57,8 @@ function suggestedTimes(frequency) {
  * Prepare a separate reviewable plan without modifying the extracted fields.
  * missingFields uses stable keys: name, strength, dose, times, durationDays.
  * Suggested clock times require a separate explicit acceptance at confirmation.
+ * A verified absent end date uses a separate reminder horizon; durationDays
+ * stays null and does not become an invented treatment course.
  */
 export function buildPrescriptionPlan(medications, { startDate, timeZone, prescriptionText = "" } = {}) {
   if (!validDate(startDate)) fail("Choose a valid schedule start date.");
@@ -55,9 +67,14 @@ export function buildPrescriptionPlan(medications, { startDate, timeZone, prescr
   // Whole-document text is used only for these unsupported directives. It is
   // deliberately excluded from dose-pattern parsing: a header date is not a dose.
   const globalDirectives = directiveWarnings(text(prescriptionText));
+  const globalCourseDirective = hasGlobalCourseDirective(text(prescriptionText));
 
   const planned = medications.map(raw => {
     const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const durationStatus = getPrescriptionDurationStatus(source);
+    const ongoing = durationStatus === "not_written" &&
+      (source.durationDays === null || source.durationDays === 0);
+    const fixedDuration = durationStatus === "written";
     const item = {
       candidateId: text(source.candidateId),
       name: text(source.name),
@@ -67,7 +84,9 @@ export function buildPrescriptionPlan(medications, { startDate, timeZone, prescr
       frequency: text(source.frequency),
       color: ["purple", "green", "amber", "blue"].includes(source.color) ? source.color : "purple",
       startDate,
-      durationDays: Number.isInteger(source.durationDays) && source.durationDays >= 1 && source.durationDays <= 90 ? source.durationDays : 0,
+      scheduleMode: ongoing ? "ongoing" : "fixed",
+      durationDays: ongoing ? null : fixedDuration ? source.durationDays : 0,
+      ...(ongoing ? { reminderHorizonDays: ONGOING_REMINDER_DAYS } : {}),
       times: [],
       timeSource: "missing",
       missingFields: [],
@@ -77,7 +96,7 @@ export function buildPrescriptionPlan(medications, { startDate, timeZone, prescr
     for (const [key, max] of [["name", 120], ["strength", 80], ["dose", 80]]) {
       if (!item[key] || item[key].length > max || UNCLEAR.test(item[key]) || PLACEHOLDER.test(item[key]) || !/[\p{L}\p{N}]/u.test(item[key])) item.missingFields.push(key);
     }
-    if (!item.durationDays) item.missingFields.push("durationDays");
+    if (!ongoing && !item.durationDays) item.missingFields.push("durationDays");
 
     const writtenTimes = Array.isArray(source.times) ? source.times : [];
     const validWrittenTimes = writtenTimes.length <= 6 && writtenTimes.every(value => typeof value === "string" && CLOCK.test(value)) && new Set(writtenTimes).size === writtenTimes.length;
@@ -89,6 +108,8 @@ export function buildPrescriptionPlan(medications, { startDate, timeZone, prescr
     }
 
     const context = `${item.instructions} ${text(source.sourceText)}`;
+    if (ongoing && globalCourseDirective)
+      item.blockedReasons.push("The prescription has a shared course or stop instruction. Check that instruction before using reminders with no end date.");
     item.blockedReasons.push(...globalDirectives, ...directiveWarnings(`${item.frequency} ${item.dose} ${context}`));
     item.blockedReasons.push(...getDailyScheduleWarnings({ ...item, instructions: context }));
     if (source.scheduleSupported === false) {
@@ -114,7 +135,8 @@ export function buildPrescriptionPlan(medications, { startDate, timeZone, prescr
     if (!item.missingFields.length && !item.blockedReasons.length) {
       try {
         // Validate every day, including a possible daylight-saving transition.
-        for (let day = 0; day < item.durationDays; day++)
+        const days = ongoing ? ONGOING_REMINDER_DAYS : item.durationDays;
+        for (let day = 0; day < days; day++)
           for (const time of item.times) localDateTimeToUTC(addDays(startDate, day), time, timeZone);
       } catch (error) {
         item.blockedReasons.push(error.message);
@@ -131,10 +153,12 @@ export function buildPrescriptionPlan(medications, { startDate, timeZone, prescr
     medications: planned,
     ready: planned.length > 0 && complete.length === planned.length,
     requiresTimeAcceptance: planned.some(item => item.timeSource === "suggested"),
+    requiresNoEndDateAcceptance: planned.some(item => item.scheduleMode === "ongoing"),
+    reminderHorizonDays: ONGOING_REMINDER_DAYS,
     missingFieldCount: planned.reduce((sum, item) => sum + item.missingFields.length, 0),
     medicationCount: planned.length,
     dailyDoseCount: complete.reduce((sum, item) => sum + item.times.length, 0),
-    totalDoseCount: complete.reduce((sum, item) => sum + item.times.length * item.durationDays, 0),
+    totalDoseCount: complete.reduce((sum, item) => sum + item.times.length * (item.scheduleMode === "ongoing" ? ONGOING_REMINDER_DAYS : item.durationDays), 0),
     startDate,
     timeZone,
   };

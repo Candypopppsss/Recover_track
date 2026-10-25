@@ -1,6 +1,7 @@
 import { z } from "zod";
 import sharp from "sharp";
 import { createHash } from "node:crypto";
+import { getPrescriptionDurationStatus } from "./prescription-duration.mjs";
 
 const API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_MODEL = "gemini-2.5-flash";
@@ -17,6 +18,7 @@ const medicationSchema = z.object({
   instructions: stringField(1000),
   times: z.array(z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)).max(8).nullable().transform((value) => [...new Set(value || [])].sort()),
   durationDays: z.number().int().min(1).max(90).nullable(),
+  durationStatus: z.enum(["written", "not_written", "unclear"]).optional(),
   sourceText: z.string().max(2000),
   uncertainFields: z.array(z.enum(FIELDS)).max(FIELDS.length),
 }).strict();
@@ -43,10 +45,11 @@ const RESPONSE_SCHEMA = {
           instructions: { type: "STRING", nullable: true },
           times: { type: "ARRAY", items: { type: "STRING" }, nullable: true },
           durationDays: { type: "INTEGER", nullable: true },
+          durationStatus: { type: "STRING", enum: ["written", "not_written", "unclear"] },
           sourceText: { type: "STRING" },
           uncertainFields: { type: "ARRAY", items: { type: "STRING", enum: FIELDS } },
         },
-        required: [...FIELDS, "sourceText", "uncertainFields"],
+        required: [...FIELDS, "durationStatus", "sourceText", "uncertainFields"],
       },
     },
   },
@@ -61,6 +64,7 @@ For each medicine copy its full supporting written line(s) into sourceText and i
 For any missing or uncertain field use null (or [] for times) and name it in uncertainFields. Do not complete partially legible medicine names or numbers. Never infer a usual dose or course length.
 Only include times when actual clock times are explicitly written; normalize an explicit 8 AM to 08:00 and 8 PM to 20:00. BID, TID, daily, morning, meal timing and a 1-0-1 pattern do not specify clock times, so times must be []. PRN/SOS/as-needed or alternate-day courses must not receive a fixed daily schedule.
 Only include durationDays for an explicitly written duration, with explicit weeks converted to days; leave null if absent, unclear or over 90 days. Never use the date, tablet strength, patient age or quantity dispensed as duration.
+Set durationStatus to "written" only when a supported explicit duration was read. Use "not_written" only when the complete medication instructions are legible and no duration, end date or stopping instruction is written anywhere applicable to that medication. An illegible number, cropped or incomplete instructions, an unsupported duration over 90 days, or a written end/stop instruction you cannot represent must be "unclear", never "not_written". Keep durationDays null for both "not_written" and "unclear". A quantity of tablets is not a duration. The app may offer separately confirmed reminders for a genuinely absent end date; this never authorizes inventing treatment duration.
 Return exactly the requested JSON object. It is a transcription draft, not a validated medication instruction.`;
 
 export class PrescriptionVisionError extends Error {
@@ -119,6 +123,9 @@ function writtenDuration(source, days) {
 
 function guardMedication(medication, fullText) {
   const uncertain = new Set(medication.uncertainFields);
+  if (medication.durationStatus === "unclear" ||
+      (medication.durationStatus === "not_written" && medication.durationDays !== null))
+    uncertain.add("durationDays");
   const result = { ...medication, reviewRequired: true };
   // This is a consistency check against the model's transcription, not proof
   // that its reading agrees with the original image. Human review still applies.
@@ -143,6 +150,9 @@ function guardMedication(medication, fullText) {
   if (!result.times.length) uncertain.add("times");
   if (result.durationDays === null) uncertain.add("durationDays");
   result.uncertainFields = [...uncertain];
+  result.durationStatus = evidenceAvailable && !(medication.durationDays !== null && result.durationDays === null)
+    ? getPrescriptionDurationStatus(result)
+    : "unclear";
   return result;
 }
 

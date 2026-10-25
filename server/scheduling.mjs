@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
 export const isoNow = () => new Date().toISOString();
+// This is a rolling reminder window, never a prescribed treatment duration.
+export const ONGOING_REMINDER_DAYS = 30;
 export function dateInZone(date = new Date(), timeZone = "Asia/Kolkata") {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -87,15 +89,23 @@ export function projectedStatus(dose, graceMinutes = 60, now = Date.now()) {
       ? "due"
       : "missed";
 }
-export function generateDoses(medication, timeZone) {
+export function generateDoses(medication, timeZone, { from, to, now = new Date() } = {}) {
   const doses = [];
-  for (let day = 0; day < medication.durationDays; day++)
+  const ongoing = medication.scheduleMode === "ongoing";
+  const today = dateInZone(now, timeZone);
+  const start = [medication.startDate, from || (ongoing ? today : medication.startDate)].sort().at(-1);
+  const end = ongoing
+    ? to || addDays(start, ONGOING_REMINDER_DAYS - 1)
+    : [addDays(medication.startDate, medication.durationDays - 1), to || "9999-12-31"].sort()[0];
+  const monitoringStartedAt = Date.parse(medication.monitoringStartedAt || "");
+  for (let date = start; date <= end; date = addDays(date, 1))
     for (const time of medication.times) {
       const scheduledAt = localDateTimeToUTC(
-        addDays(medication.startDate, day),
+        date,
         time,
         timeZone,
       );
+      if (Number.isFinite(monitoringStartedAt) && Date.parse(scheduledAt) < monitoringStartedAt) continue;
       doses.push({
         id: doseId(medication.id, scheduledAt),
         householdId: medication.householdId,

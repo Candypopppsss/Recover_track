@@ -16,12 +16,123 @@ test("a complete scanned prescription produces an exact no-typing plan without m
   assert.deepEqual(source, before);
   assert.equal(plan.ready, true);
   assert.equal(plan.requiresTimeAcceptance, false);
+  assert.equal(plan.requiresNoEndDateAcceptance, false);
   assert.equal(plan.medicationCount, 2);
   assert.equal(plan.dailyDoseCount, 3);
   assert.equal(plan.totalDoseCount, 13);
   assert.equal(plan.missingFieldCount, 0);
   assert.equal(plan.medications[0].timeSource, "prescription");
+  assert.equal(plan.medications[0].scheduleMode, "fixed");
   assert.deepEqual(plan.medications[0].times, ["08:00", "20:00"]);
+});
+
+test("a verified unwritten end date prepares reminders without inventing a course duration", () => {
+  for (const durationDays of [null, 0]) {
+    const source = [medication({ durationDays, durationStatus: "not_written", sourceText: "MED-PLAN-A 10 mg 1 tablet BID at 08:00 and 20:00" })];
+    const before = structuredClone(source);
+    const plan = buildPrescriptionPlan(source, options);
+    const item = plan.medications[0];
+    assert.deepEqual(source, before);
+    assert.equal(plan.ready, true);
+    assert.equal(plan.requiresNoEndDateAcceptance, true);
+    assert.equal(plan.requiresTimeAcceptance, false);
+    assert.equal(plan.reminderHorizonDays, 30);
+    assert.equal(item.scheduleMode, "ongoing");
+    assert.equal(item.durationDays, null);
+    assert.equal(item.reminderHorizonDays, 30);
+    assert.equal(plan.totalDoseCount, 60);
+    assert.deepEqual(item.missingFields, []);
+    assert.deepEqual(item.times, ["08:00", "20:00"]);
+  }
+});
+
+test("undated daily prescriptions keep proposed reminder times separate from both absent source fields", () => {
+  for (const frequency of ["QD", "once a day"]) {
+    const source = medication({ durationDays: null, durationStatus: "not_written", frequency, times: [], sourceText: `MED-PLAN-A 10 mg 1 tablet ${frequency}` });
+    const plan = buildPrescriptionPlan([source], options);
+    assert.equal(plan.ready, true, frequency);
+    assert.equal(plan.requiresNoEndDateAcceptance, true);
+    assert.equal(plan.requiresTimeAcceptance, true);
+    assert.equal(plan.totalDoseCount, 30);
+    assert.equal(plan.medications[0].durationDays, null);
+    assert.equal(plan.medications[0].timeSource, "suggested");
+    assert.deepEqual(plan.medications[0].times, ["08:00"]);
+    assert.deepEqual(source.times, []);
+    assert.equal(source.durationDays, null);
+  }
+});
+
+test("unclear, invalid and contradictory durations cannot become open-ended schedules", () => {
+  for (const changes of [
+    { durationDays: null }, { durationDays: null, durationStatus: "unclear" },
+    { durationDays: 0, durationStatus: "unknown" },
+    { durationDays: 5, durationStatus: "unclear" },
+    { durationDays: 5, durationStatus: "not_written" },
+    ...[-1, 91, 1.5, "5", undefined].map(durationDays => ({ durationDays, durationStatus: "not_written" })),
+  ]) {
+    const plan = buildPrescriptionPlan([medication({ sourceText: "MED-PLAN-A 10 mg 1 tablet BID", ...changes })], options);
+    assert.equal(plan.ready, false, JSON.stringify(changes));
+    assert.equal(plan.requiresNoEndDateAcceptance, false);
+    assert.equal(plan.medications[0].scheduleMode, "fixed");
+    assert.ok(plan.medications[0].missingFields.includes("durationDays"));
+    assert.equal(plan.totalDoseCount, 0);
+  }
+});
+
+test("no-end-date metadata cannot override missing, unreadable or conflicting duration evidence", () => {
+  for (const sourceText of [
+    undefined, "", "MED-PLAN-A 10 mg 1 tablet BID for 5 days",
+    "MED-PLAN-A 10 mg 1 tablet BID for [unclear]",
+    "MED-PLAN-A 10 mg 1 tablet BID until 2026-11-01",
+    "MED-PLAN-A 10 mg 1 tablet BID for 3 months",
+  ]) {
+    const plan = buildPrescriptionPlan([
+      medication({ durationDays: null, durationStatus: "not_written", sourceText }),
+    ], options);
+    assert.equal(plan.ready, false, String(sourceText));
+    assert.equal(plan.requiresNoEndDateAcceptance, false);
+    assert.ok(plan.medications[0].missingFields.includes("durationDays"));
+    assert.equal(plan.totalDoseCount, 0);
+  }
+});
+
+test("mixed prescriptions count fixed courses and a separate ongoing reminder horizon correctly", () => {
+  const plan = buildPrescriptionPlan([
+    medication(),
+    medication({ name: "MED-PLAN-B", durationDays: null, durationStatus: "not_written", frequency: "QD", times: ["21:00"], sourceText: "MED-PLAN-B 10 mg 1 tablet QD at 21:00" }),
+  ], options);
+  assert.equal(plan.ready, true);
+  assert.equal(plan.requiresNoEndDateAcceptance, true);
+  assert.equal(plan.medications[0].scheduleMode, "fixed");
+  assert.equal(plan.medications[0].durationDays, 5);
+  assert.equal(plan.medications[1].scheduleMode, "ongoing");
+  assert.equal(plan.medications[1].durationDays, null);
+  assert.equal(plan.dailyDoseCount, 3);
+  assert.equal(plan.totalDoseCount, 40);
+});
+
+test("ongoing reminder horizons validate daylight-saving transitions beyond the first day", () => {
+  const plan = buildPrescriptionPlan([
+    medication({ frequency: "QD", times: ["02:30"], durationDays: null, durationStatus: "not_written", sourceText: "MED-PLAN-A 10 mg 1 tablet QD at 02:30" }),
+  ], { startDate: "2026-02-20", timeZone: "America/New_York" });
+  assert.equal(plan.ready, false);
+  assert.equal(plan.medications[0].durationDays, null);
+  assert.match(plan.medications[0].blockedReasons[0], /does not exist.*clock changes/);
+  assert.equal(plan.totalDoseCount, 0);
+});
+
+test("no-end-date reminders still reject conditional, non-daily and staged instructions", () => {
+  for (const changes of [
+    { frequency: "PRN" }, { frequency: "QOD" }, { instructions: "start tomorrow" },
+    { instructions: "2 tablets followed by 1 tablet" }, { instructions: "take if pain" },
+  ]) {
+    const plan = buildPrescriptionPlan([
+      medication({ durationDays: null, durationStatus: "not_written", sourceText: "MED-PLAN-A 10 mg 1 tablet BID at 08:00 and 20:00", ...changes }),
+    ], options);
+    assert.equal(plan.ready, false, JSON.stringify(changes));
+    assert.ok(plan.medications[0].blockedReasons.length);
+    assert.equal(plan.totalDoseCount, 0);
+  }
 });
 
 test("clear daily frequencies get separate proposed reminder times requiring explicit acceptance", () => {
@@ -157,4 +268,34 @@ test("global prescription directives block all automatic courses while an ordina
   const ordinary = buildPrescriptionPlan(source, { ...options, prescriptionText: "Prescription date: 2026-10-25. Take after food." });
   assert.equal(ordinary.ready, true);
   assert.equal(ordinary.totalDoseCount, 20);
+});
+
+test("shared course instructions block only undated reminders without inferring a duration for them", () => {
+  const source = [
+    medication({ durationDays: null, durationStatus: "not_written", sourceText: "MED-PLAN-A 10 mg 1 tablet BID at 08:00 and 20:00" }),
+    medication({ name: "MED-PLAN-B", sourceText: "MED-PLAN-B 10 mg 1 tablet BID for 5 days" }),
+  ];
+  const before = structuredClone(source);
+  for (const prescriptionText of [
+    "All medications for 7 days.", "Duration for all medicines: 5 days.",
+    "Stop all medications on 2026-11-01.", "Both medicines until the follow-up appointment.",
+    "All of the above drugs: course duration unclear.",
+  ]) {
+    const plan = buildPrescriptionPlan(source, { ...options, prescriptionText });
+    assert.equal(plan.ready, false, prescriptionText);
+    assert.equal(plan.medications[0].scheduleMode, "ongoing");
+    assert.equal(plan.medications[0].durationDays, null);
+    assert.match(plan.medications[0].blockedReasons.join(" "), /shared course or stop instruction/);
+    assert.equal(plan.medications[1].ready, true, "an explicitly parsed fixed course remains eligible");
+    assert.equal(plan.totalDoseCount, 10);
+    assert.deepEqual(source, before);
+  }
+  const separate = buildPrescriptionPlan(source, {
+    ...options,
+    prescriptionText: "MED-PLAN-A 10 mg 1 tablet BID.\nMED-PLAN-B 10 mg 1 tablet BID for 5 days.\nTake all medications with food.",
+  });
+  assert.equal(separate.ready, true);
+  assert.equal(separate.medications[0].durationDays, null);
+  assert.equal(separate.medications[0].scheduleMode, "ongoing");
+  assert.equal(separate.totalDoseCount, 70);
 });
