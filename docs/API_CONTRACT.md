@@ -41,9 +41,14 @@ A medication contains `name, strength, dose, instructions, times:string[], start
 
 ## Prescription review
 
-1. POST `/prescriptions/upload` with multipart field `file`. Accepts valid PNG/JPEG/WebP images up to 4 MB. Returns a draft with actual OCR text, candidate medication fields, extracted frequency, engine, warning, optional engine confidence and critical-field review flag. Exact dose times are left blank unless explicitly present. No schedule is created.
-2. Correct every field against the original prescription. OCR confidence is an engine signal, not calibrated medical correctness. It is separate from a critical-field review flag.
-3. POST `/prescriptions/:id/confirm` with `{medications:[{...fields,reviewed:true}],criticalityFlag?}`. Every medication and schedule is validated before saving. Confirmation is single-use. Raw OCR draft text is removed after confirmation; original images are never stored long term.
+1. POST `/prescriptions/upload` with multipart field `file`. Accepts valid PNG/JPEG/WebP images up to 4 MB. Returns a draft with actual OCR text, candidate fields and a separate `plan`. Source times stay blank unless written explicitly. `plan` contains proposed medication courses, completeness, missing fields, blocking reasons and dose counts. Proposed reminder times are marked `timeSource:"suggested"`; `requiresTimeAcceptance` indicates that the user must accept them. Uploading never creates medication records or doses.
+2. The default UI displays the plan without editable medication fields. The user checks it against the prescription. Complete scans need no typed input; missing names, strengths, amounts or durations block automatic scheduling.
+3. POST `/prescriptions/:id/confirm` with `{mode:"automatic",reviewed:true,acceptSuggestedTimes?:boolean}` creates the stored plan. The API derives all medication values from the saved extraction, rejects client medication overrides, checks the patient timezone, and requires `acceptSuggestedTimes:true` when proposing reminder times. Every course is validated before any is saved. A second confirmation returns 409.
+4. Optional manual editing uses the existing `{medications:[{...fields,reviewed:true}],criticalityFlag?}` confirmation body. Review is required for each medication. Raw draft text, fields and plan are removed after confirmation; original images are never stored long term.
+
+OCR confidence is an engine signal, not calibrated medication correctness. A
+prepared plan is a review aid. Suggested clock times are user-approved reminder
+preferences, not instructions inferred from the prescription.
 
 Prescription history retains separate uploaded records and version metadata. This version does not perform clinical prescription comparison or automatic medication reconciliation.
 

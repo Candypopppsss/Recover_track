@@ -1,8 +1,17 @@
 # Prescription recognition
 
-The hosted app fills medication drafts from uploaded images. A caregiver checks
-the extracted details and confirms once to create the dose schedule. The app
-does not fill in an omitted treatment duration or an illegible medicine name.
+The default flow is **scan → check the prepared schedule → confirm**. Complete
+prescriptions need no typing. The app displays medication amounts, course
+lengths and dose times as a read-only preview. Manual entry and editing remain
+separate options. Missing durations, strengths, amounts or illegible names
+block automatic creation and can be checked through a clearer photo or with
+help from a caregiver.
+
+When a clear daily frequency is written without clock times, a separate plan
+can propose reminder preferences. They are labelled as suggestions and require
+explicit acceptance. The extracted source fields stay unchanged. The API builds
+the schedule from the stored extraction after confirmation; it does not trust
+medication values supplied by the automatic-confirmation client.
 
 ## Built-in reader
 
@@ -60,6 +69,12 @@ ambiguous eye-direction instructions cannot be converted into the app's
 fixed-dose daily schedule. Explicit hourly courses must keep their interval
 across midnight. Frequency and clock-time counts must agree. These checks run
 in the API as well as the review screen.
+
+Automatic plans also stop on explicit start-date directives, tapering, staged
+dose changes and conditional instructions such as “if needed.” These require a
+separate checked plan; the app does not infer a new start date or flatten dose
+changes into one fixed amount. Whole-document instructions are checked as well
+as individual medication lines.
 
 Each extracted item has a stable candidate identifier so correcting a medicine
 name keeps it linked to its source instructions. Confirmation validates the

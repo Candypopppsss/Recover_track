@@ -11,6 +11,8 @@ import {
   Upload,
   X,
   PencilLine,
+  CalendarDays,
+  Clock3,
 } from "lucide-react";
 import { api, post, patch } from "../api";
 import { todayInZone, useApp } from "../context";
@@ -48,7 +50,49 @@ interface UploadResult {
   medications: Partial<Draft>[];
   criticalityFlag?: boolean;
   confidenceScore?: number | null;
+  plan?: ScanPlan;
 }
+interface PlanMedication {
+  candidateId?: string;
+  name: string;
+  strength: string;
+  dose: string;
+  instructions: string;
+  frequency: string;
+  color: Color;
+  startDate: string;
+  durationDays: number;
+  times: string[];
+  timeSource: "prescription" | "suggested" | "missing";
+  missingFields: string[];
+  blockedReasons: string[];
+  ready: boolean;
+}
+interface ScanPlan {
+  medications: PlanMedication[];
+  ready: boolean;
+  requiresTimeAcceptance: boolean;
+  missingFieldCount: number;
+  medicationCount: number;
+  dailyDoseCount: number;
+  totalDoseCount: number;
+  startDate: string;
+  timeZone: string;
+}
+function planDate(value: string) {
+  const date = new Date(`${value}T12:00:00Z`);
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(date)
+    : value;
+}
+function clockLabel(value: string) {
+  const [hour, minute] = value.split(":").map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
+const fieldName: Record<string, string> = {
+  name: "medication name", strength: "strength", dose: "amount per dose",
+  times: "dose times", durationDays: "course duration", startDate: "start date",
+};
 export default function PrescriptionModal({
   onClose,
   medication,
@@ -69,7 +113,7 @@ export default function PrescriptionModal({
     color: "purple",
     reviewed: false,
   });
-  const [mode, setMode] = useState<"upload" | "manual">(
+  const [mode, setMode] = useState<"upload" | "preview" | "manual">(
     medication ? "manual" : "upload",
   );
   const [drafts, setDrafts] = useState<Draft[]>(
@@ -82,6 +126,8 @@ export default function PrescriptionModal({
   const [preview, setPreview] = useState<string | null>(null);
   const [handwritingAvailable, setHandwritingAvailable] = useState(false);
   const [useHandwriting, setUseHandwriting] = useState(false);
+  const [planReviewed, setPlanReviewed] = useState(false);
+  const [acceptedSuggestedTimes, setAcceptedSuggestedTimes] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const uploadRequest = useRef<AbortController | null>(null);
@@ -101,6 +147,9 @@ export default function PrescriptionModal({
   }, []);
   const hasDrafts = drafts.length > 0;
   const hasUnsupportedSchedule = drafts.some((draft) => draft.scheduleSupported === false);
+  const plan = upload?.plan;
+  const canCreatePlan = !!plan?.ready && planReviewed &&
+    (!plan.requiresTimeAcceptance || acceptedSuggestedTimes);
   function update(
     index: number,
     field: keyof Draft,
@@ -139,6 +188,8 @@ export default function PrescriptionModal({
     previewUrl.current = URL.createObjectURL(file);
     setPreview(previewUrl.current);
     setUpload(null);
+    setPlanReviewed(false);
+    setAcceptedSuggestedTimes(false);
     setDrafts([]);
     setMode("upload");
     setBusy(true);
@@ -168,11 +219,32 @@ export default function PrescriptionModal({
             }))
           : [],
       );
-      setMode("manual");
+      setMode(result.plan ? "preview" : "manual");
     } catch (err) {
       if (!controller.signal.aborted) setError((err as Error).message);
     } finally {
       if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  async function createScanSchedule() {
+    if (!upload || !plan?.ready || !planReviewed || (plan.requiresTimeAcceptance && !acceptedSuggestedTimes)) {
+      setError("Check the complete plan and accept any suggested reminder times before creating the schedule.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      await post(`/prescriptions/${upload.id}/confirm`, {
+        mode: "automatic", reviewed: true,
+        acceptSuggestedTimes: acceptedSuggestedTimes,
+      });
+      await refresh();
+      notify("Your prescription is confirmed and the schedule is ready.");
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
   async function submit(event: FormEvent) {
@@ -227,6 +299,8 @@ export default function PrescriptionModal({
       title={
         medication
           ? "Review medication details"
+          : mode === "preview"
+            ? plan?.ready ? "Check your schedule" : "Check your prescription"
           : upload
             ? "Review extracted details"
             : "Add a prescription"
@@ -234,6 +308,8 @@ export default function PrescriptionModal({
       subtitle={
         medication
           ? "Use the prescribed instructions to check every field."
+          : mode === "preview"
+            ? "Prepared from your scan. No typing needed when the instructions are complete."
           : upload
             ? "OCR creates a draft. You confirm the details before a schedule starts."
             : "Upload a prescription image or enter the prescribed details."
@@ -263,6 +339,12 @@ export default function PrescriptionModal({
               {medication ? "save" : "create schedule"}
             </button>
           )}
+          {mode === "preview" && !!plan?.medications.length && (
+            <button className="button primary" disabled={busy || !canCreatePlan} onClick={createScanSchedule}>
+              {busy ? <Spinner /> : <Check size={16} />}
+              Confirm &amp; create schedule
+            </button>
+          )}
         </>
       }
     >
@@ -278,6 +360,15 @@ export default function PrescriptionModal({
         aria-label="Prescription image"
         disabled={busy}
       />
+      {!medication && (
+        <ol className="prescription-steps" aria-label="Prescription steps">
+          {["Scan", "Review", "Schedule"].map((step, index) => (
+            <li key={step} aria-current={(mode === "upload" ? index === 0 : index === 1) ? "step" : undefined}>
+              <span>{index + 1}</span>{step}
+            </li>
+          ))}
+        </ol>
+      )}
       {!medication && !upload && (
         <div className="prescription-tabs">
           <button
@@ -301,7 +392,7 @@ export default function PrescriptionModal({
           </button>
         </div>
       )}
-      {!medication && handwritingAvailable && (
+      {!medication && handwritingAvailable && mode !== "preview" && (
         <label className="check-row prescription-handwriting-consent">
           <input type="checkbox" checked={useHandwriting} disabled={busy}
             onChange={(event) => setUseHandwriting(event.target.checked)} />
@@ -358,6 +449,88 @@ export default function PrescriptionModal({
             Images are deleted from the server after extraction.
           </p>
         </>
+      ) : mode === "preview" && plan ? (
+        <div className="prescription-plan">
+          <div className="prescription-plan-header">
+            <span className="prescription-plan-icon"><CalendarDays size={23} /></span>
+            <div>
+              <h3>{plan.medicationCount ? `${plan.medicationCount} medication${plan.medicationCount === 1 ? "" : "s"} read` : "No medications read"}</h3>
+              <p>{plan.ready ? "Your daily plan is prepared. Check it against the prescription." : "Some instructions need a clearer scan or help from your care team."}</p>
+            </div>
+          </div>
+          {plan.medicationCount > 0 && (
+            <div className="prescription-plan-facts">
+              <span><CalendarDays size={15} /> Starts {planDate(plan.startDate)}</span>
+              <span><Clock3 size={15} /> {plan.timeZone}</span>
+              {plan.ready && <span>{plan.totalDoseCount} scheduled doses across the course</span>}
+            </div>
+          )}
+          {preview && (
+            <details className="prescription-source">
+              <summary>Compare with your prescription image</summary>
+              <img src={preview} alt="Your uploaded prescription for checking extracted details" />
+            </details>
+          )}
+          {!plan.medicationCount && (
+            <div className="prescription-empty">
+              <h3>We couldn’t read the medication instructions clearly.</h3>
+              <p>Take a close, well-lit photo of the full instructions. You can also ask a caregiver to help check the prescription.</p>
+            </div>
+          )}
+          <div className="prescription-plan-list">
+            {plan.medications.map((item, index) => (
+              <section className="prescription-plan-medication" key={item.candidateId || index}>
+                <div className="prescription-plan-medication-heading">
+                  <span className="prescription-plan-number">{index + 1}</span>
+                  <div>
+                    <h3>{item.name || "Medication name needs checking"}</h3>
+                    <p>{item.strength || "Strength not read"}</p>
+                  </div>
+                  <span className="badge">{item.ready ? "Ready to check" : "Needs attention"}</span>
+                </div>
+                <dl className="prescription-plan-details">
+                  <div><dt>Amount per dose</dt><dd>{item.dose || "Not read"}</dd></div>
+                  <div><dt>Course</dt><dd>{item.durationDays ? `${item.durationDays} day${item.durationDays === 1 ? "" : "s"}` : "Not specified or not read"}</dd></div>
+                  {item.frequency && <div><dt>Frequency</dt><dd>{frequencyLabel(item.frequency)}</dd></div>}
+                  {item.instructions && <div><dt>Instructions</dt><dd>{item.instructions}</dd></div>}
+                </dl>
+                <div className="prescription-plan-times">
+                  <span>{item.timeSource === "suggested" ? "Suggested reminder times" : "Prescribed times"}</span>
+                  {item.times.length ? <div>{item.times.map((time) => <time key={time} dateTime={time}>{clockLabel(time)}</time>)}</div>
+                    : <p>Exact times need to be checked with your care team.</p>}
+                </div>
+                {!!item.missingFields.length && <p className="prescription-plan-missing">Still needed: {item.missingFields.map((field) => fieldName[field] || field).join(", ")}. Include the full instructions in a new photo or ask a caregiver to help.</p>}
+                {item.blockedReasons.map((reason, reasonIndex) => <p className="review-warning" key={reasonIndex}><Info size={16} />{reason}</p>)}
+              </section>
+            ))}
+          </div>
+          {plan.medicationCount > 0 && !plan.ready && <p className="review-warning"><Info size={16} />We need the missing or unclear instructions before starting this schedule. Nothing has been scheduled yet.</p>}
+          {plan.ready && (
+            <div className="prescription-plan-confirmation">
+              {plan.requiresTimeAcceptance && <label className="check-row">
+                <input type="checkbox" aria-label="Use these suggested reminder times" checked={acceptedSuggestedTimes} disabled={busy} onChange={(event) => setAcceptedSuggestedTimes(event.target.checked)} />
+                <span><strong>Use these suggested reminder times</strong><br />These clock times were proposed by RecoverTrack, not written on the prescription. Check that they fit the prescribed instructions.</span>
+              </label>}
+              <label className="check-row">
+                <input type="checkbox" checked={planReviewed} disabled={busy} onChange={(event) => setPlanReviewed(event.target.checked)} />
+                <span>I checked this plan against the prescription</span>
+              </label>
+            </div>
+          )}
+          <div className="prescription-scan-actions">
+            <button type="button" className={`button ${plan.medicationCount ? "secondary" : "primary"} small`} disabled={busy} onClick={() => input.current?.click()}>
+              <ScanLine size={15} />{plan.medicationCount ? "Scan another image" : "Try another image"}
+            </button>
+            <button type="button" className="button ghost small" disabled={busy} onClick={() => {
+              setPlanReviewed(false);setAcceptedSuggestedTimes(false);setError("");
+              setDrafts((items) => items.length ? items : [blank()]);setMode("manual");
+            }}><PencilLine size={15} />{plan.medicationCount ? "Edit details" : "Enter details manually"}</button>
+          </div>
+          <details className="raw-text prescription-raw-text">
+            <summary>See extracted prescription text</summary>
+            <pre>{upload.text || "No readable text was found."}</pre>
+          </details>
+        </div>
       ) : (
         <form onSubmit={submit} ref={form} className="form-stack">
           {upload && (
@@ -372,6 +545,9 @@ export default function PrescriptionModal({
                   {hasDrafts ? `${drafts.length} medication${drafts.length === 1 ? "" : "s"} found` : "No medications read"}
                 </span>
               </div>
+              {plan && <button type="button" className="button ghost small prescription-original-plan" disabled={busy} onClick={() => {
+                setPlanReviewed(false);setAcceptedSuggestedTimes(false);setError("");setMode("preview");
+              }}>Use original scan plan</button>}
               {hasDrafts && (
                 <p className="review-warning">
                   <Info size={16} />

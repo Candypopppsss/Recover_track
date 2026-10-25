@@ -140,7 +140,7 @@ test("manual prescription requires review, creates exact doses, and supports pau
   ).toBeTruthy();
 });
 
-test("actual image OCR stays draft until every field is reviewed and confirmed", async ({
+test("actual image OCR prepares a schedule without typing and still requires confirmation", async ({
   page,
 }) => {
   await demo(page);
@@ -151,19 +151,14 @@ test("actual image OCR stays draft until every field is reviewed and confirmed",
   await modal
     .getByLabel("Prescription image", { exact: true })
     .setInputFiles(path.resolve("tests/fixtures/prescription-test.png"));
-  await expect(
-    modal.getByText("Read with tesseract", { exact: false }),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(modal.locator(".prescription-plan")).toBeVisible({ timeout: 30_000 });
   expect((await state(page)).medications).toHaveLength(4);
-  const rows = modal.locator(".review-medication");
+  const rows = modal.locator(".prescription-plan-medication");
   await expect(rows).toHaveCount(2);
-  for (let i = 0; i < 2; i++) {
-    await rows
-      .nth(i)
-      .getByLabel(`Dose time 1 for medication ${i + 1}`, { exact: true })
-      .fill(i === 0 ? "08:00" : "20:00");
-    await rows.nth(i).getByRole("checkbox").check();
-  }
+  await expect(modal.getByRole("textbox")).toHaveCount(0);
+  await expect(modal.getByRole("button", { name: "Confirm & create schedule" })).toBeDisabled();
+  await modal.getByRole("checkbox", { name: "I checked this plan against the prescription", exact: true }).check();
+  await modal.getByRole("checkbox", { name: "Use these suggested reminder times", exact: true }).check();
   await modal
     .getByRole("button", { name: "Confirm & create schedule" })
     .click();

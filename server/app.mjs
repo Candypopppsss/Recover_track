@@ -17,6 +17,7 @@ import { createStore } from "./store.mjs";
 import { createIntelligenceRequest } from "./intelligence-node.mjs";
 import { visionConfigured } from "./prescription-vision.mjs";
 import { getDailyScheduleWarnings } from "./prescription-parser.mjs";
+import { buildPrescriptionPlan } from "./prescription-plan.mjs";
 import {
   newId,
   isoNow,
@@ -1312,6 +1313,11 @@ export async function createApp(options = {}) {
           output.warning ||
           "Review every field against the original prescription before confirming.",
         medications,
+        plan: buildPrescriptionPlan(medications, {
+          startDate: dateInZone(new Date(), patient.timeZone),
+          timeZone: patient.timeZone,
+          prescriptionText: String(output.text || "").slice(0, 30_000),
+        }),
         status: "draft",
         version: 1,
         criticalityFlag: !!output.criticalityFlag,
@@ -1334,14 +1340,38 @@ export async function createApp(options = {}) {
       const draft = await owned("prescription", req.params.id, req.user);
       if (draft.status === "confirmed")
         fail(409, "This prescription was already confirmed.");
-      const { medications, criticalityFlag = false } = z
-        .object({
+      const patient = await store.get("patient", req.user.householdId);
+      let medications;
+      let criticalityFlag;
+      const confirmationMode = req.body?.mode;
+      if (confirmationMode === "automatic") {
+        const confirmation = z.object({
+          mode: z.literal("automatic"),
+          reviewed: z.literal(true),
+          acceptSuggestedTimes: z.boolean().optional(),
+        }).strict().parse(req.body);
+        if (draft.plan?.timeZone && draft.plan.timeZone !== patient.timeZone)
+          fail(409, "Your timezone changed since this scan. Scan the prescription again to check the schedule.");
+        const plan = buildPrescriptionPlan(draft.medications || [], {
+          startDate: draft.plan?.startDate || draft.medications?.[0]?.startDate || dateInZone(new Date(), patient.timeZone),
+          timeZone: patient.timeZone,
+          prescriptionText: draft.text || "",
+        });
+        if (!plan.ready)
+          fail(400, "This scan is missing clear prescription details or needs a different dosing plan. Scan the complete instructions or ask your caregiver to help.");
+        if (plan.requiresTimeAcceptance && confirmation.acceptSuggestedTimes !== true)
+          fail(400, "Accept the suggested reminder times before creating this schedule. They are preferences, not clock times read from the prescription.");
+        medications = plan.medications.map(med => medSchema.parse({ ...med, reviewed: true }));
+        criticalityFlag = !!draft.criticalityFlag;
+      } else {
+        if (confirmationMode && confirmationMode !== "manual")
+          fail(400, "Choose scan confirmation or manual entry.");
+        ({ medications, criticalityFlag = false } = z.object({
           medications: z.array(medSchema).min(1).max(15),
           criticalityFlag: z.boolean().optional(),
-        })
-        .parse(req.body);
-      // Validate the entire prescription before saving any medication.
-      const patient = await store.get("patient", req.user.householdId);
+        }).parse(req.body));
+      }
+      // Both flows validate the whole prescription before saving any medication.
       const prepared = medications.map((med) => {
         const source = med.candidateId
           ? draft.medications?.find(m => m.candidateId === med.candidateId)
@@ -1362,9 +1392,12 @@ export async function createApp(options = {}) {
         created.push(await persistMedication(req.user, medication));
       draft.status = "confirmed";
       draft.confirmedAt = isoNow();
+      draft.confirmationMode = confirmationMode === "automatic" ? "automatic" : "manual";
+      draft.suggestedTimesAccepted = confirmationMode === "automatic" && draft.plan?.requiresTimeAcceptance === true && req.body.acceptSuggestedTimes === true;
       draft.criticalityFlag = criticalityFlag;
       delete draft.text;
       delete draft.medications;
+      delete draft.plan;
       await store.put("prescription", draft.id, draft, req.user.householdId);
       await audit(req.user.householdId, req.user, "prescription.confirmed", {
         recordId: draft.id,

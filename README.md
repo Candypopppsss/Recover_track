@@ -8,6 +8,11 @@ Post-surgery medication schedules, dose records and daily pain/mobility check-in
 
 The public homepage at `/` explains the project and can be read without signing in or connecting to the API. **Sign in** opens `/signin`; account creation and fictional demo sessions have separate `/register` and `/demo` pages. The authenticated workspace opens at `/dashboard`. A protected link returns to its requested workspace page after sign-in. Older `/#access` links open the homepage from the top.
 
+Prescription entry starts with a scan and a read-only schedule preview. Complete
+instructions need no typing: check the prepared plan and confirm to create the
+schedule. Suggested reminder times require explicit acceptance. Manual entry
+and editing are separate options; missing medication details are never guessed.
+
 ## Deploy on Vercel
 
 Import this repository into Vercel and deploy from the repository root. The checked-in `vercel.json` serves the React app and `/api` functions together; a separate backend or Python host is not required.

@@ -18,7 +18,47 @@
 .prescription-review-all p { margin: 0; font-size: 12px; color: var(--muted, #525252); }
 .prescription-raw-text { margin-top: 6px; }
 .prescription-raw-text pre { max-height: 230px; overflow: auto; }
+.prescription-steps { display: flex; align-items: center; gap: 24px; padding: 0; margin: 0 0 24px; list-style: none; }
+.prescription-steps li { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, #666666); font-size: 12px; font-weight: 500; }
+.prescription-steps li > span { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid var(--border, #e5e5e5); border-radius: 50%; font-size: 11px; }
+.prescription-steps li[aria-current="step"] { color: var(--ink, #171717); }
+.prescription-steps li[aria-current="step"] > span { background: #111111; border-color: #111111; color: #ffffff; }
+.prescription-plan { display: grid; gap: 20px; }
+.prescription-plan-header { display: flex; align-items: center; gap: 13px; }
+.prescription-plan-header h3 { font-size: 19px; font-weight: 600; letter-spacing: -0.35px; }
+.prescription-plan-header p { margin-top: 5px; color: var(--muted, #666666); font-size: 13px; line-height: 1.6; }
+.prescription-plan-icon { display: grid; place-items: center; width: 46px; height: 46px; flex-shrink: 0; border: 1px solid var(--border, #e5e5e5); border-radius: 10px; }
+.prescription-plan-facts { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 13px 15px; border: 1px solid var(--border, #e5e5e5); border-radius: 9px; background: #fafafa; }
+.prescription-plan-facts > span { display: inline-flex; align-items: center; gap: 7px; color: var(--muted, #666666); font-size: 12px; }
+.prescription-plan-list { display: grid; gap: 14px; }
+.prescription-plan-medication { min-width: 0; border: 1px solid var(--border, #e5e5e5); border-radius: 10px; overflow: hidden; padding: 20px; }
+.prescription-plan-medication-heading { display: flex; align-items: center; gap: 11px; margin-bottom: 20px; }
+.prescription-plan-number { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border: 1px solid var(--border, #e5e5e5); border-radius: 7px; font-size: 12px; font-weight: 600; }
+.prescription-plan-medication-heading > div { min-width: 0; flex: 1; }
+.prescription-plan-medication-heading h3 { font-size: 16px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; }
+.prescription-plan-medication-heading p { color: var(--muted, #666666); font-size: 12px; margin-top: 2px; }
+.prescription-plan-medication-heading .badge { background: #f5f5f5; color: #525252; }
+.prescription-plan-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; padding: 0; margin: 0 0 18px; }
+.prescription-plan-details > div { min-width: 0; }
+.prescription-plan-details dt { color: var(--muted, #666666); font-size: 11px; margin-bottom: 4px; }
+.prescription-plan-details dd { margin: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; line-height: 1.6; }
+.prescription-plan-times { border-top: 1px solid var(--border, #e5e5e5); padding-top: 14px; }
+.prescription-plan-times > span { display: block; color: var(--muted, #666666); font-size: 11px; margin-bottom: 9px; }
+.prescription-plan-times > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.prescription-plan-times time { display: inline-block; padding: 7px 10px; background: #f5f5f5; border: 1px solid #e5e5e5; border-radius: 6px; font-size: 13px; font-weight: 600; }
+.prescription-plan-times > p { font-size: 12px; color: var(--muted, #666666); }
+.prescription-plan-missing { margin-top: 15px; font-size: 12px; line-height: 1.7; color: var(--ink, #171717); }
+.prescription-plan-medication .review-warning { margin-top: 14px; }
+.prescription-plan-confirmation { display: grid; gap: 17px; padding: 18px; background: #fafafa; border: 1px solid var(--border, #e5e5e5); border-radius: 9px; }
+.prescription-plan-confirmation .check-row { font-size: 13px; }
+.prescription-original-plan { justify-self: start; }
 @media (max-width: 600px) {
   .prescription-scan-summary .upload-state .badge { display: inline-flex; margin-top: 6px; }
   .prescription-review-all .button { width: 100%; }
+  .prescription-steps { gap: 17px; }
+  .prescription-plan-medication { padding: 16px; }
+  .prescription-plan-medication-heading { flex-wrap: wrap; }
+  .prescription-plan-medication-heading .badge { margin-left: 41px; }
+  .prescription-plan-facts { flex-direction: column; }
+  .prescription-plan-header { align-items: flex-start; }
 }
