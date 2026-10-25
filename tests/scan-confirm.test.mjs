@@ -13,7 +13,7 @@ const medicine = (changes = {}) => ({
   sourceText: "MED-SCAN-A 10 mg 1 tablet BID at 08:00 and 20:00 for 3 days", ...changes,
 });
 
-async function setup(t, medicines = [medicine()]) {
+async function setup(t, medicines = [medicine()], uploadStatus = 201) {
   const directory = await mkdtemp(path.join(tmpdir(), "recovertrack-scan-confirm-"));
   const app = await createApp({
     dataDir: directory, postgresUri: null, mongoUri: null, startWorker: false, test: true,
@@ -30,7 +30,7 @@ async function setup(t, medicines = [medicine()]) {
   const uploaded = await agent.post("/api/prescriptions/upload")
     .field("reader", "builtin")
     .attach("file", image, { filename: "fictional-scan.png", contentType: "image/png" })
-    .expect(201);
+    .expect(uploadStatus);
   return { app, agent, draft: uploaded.body };
 }
 
@@ -59,6 +59,13 @@ test("a complete scanned prescription creates its stored schedule without typed 
   const state = (await agent.get("/api/state").expect(200)).body;
   assert.equal(state.medications.length, 1);
   assert.equal(state.doses.length, 6);
+});
+
+test("large scans cannot silently leave medication rows out of the prepared plan", async (t) => {
+  const {agent,draft}=await setup(t,Array.from({length:16},(_,i)=>medicine({name:`MED-SCAN-${i+1}`})),422);
+  assert.match(draft.error,/more than 15 medications/);
+  const state=(await agent.get("/api/state").expect(200)).body;
+  assert.equal(state.medications.length,0);assert.equal(state.doses.length,0);assert.equal(state.prescriptions.length,0);
 });
 
 test("automatic confirmation requires explicit review and cannot confirm twice", async (t) => {

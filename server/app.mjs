@@ -1263,6 +1263,8 @@ export async function createApp(options = {}) {
         );
       }
       const patient = await store.get("patient", req.user.householdId);
+      if (Array.isArray(output.medications) && output.medications.length > 15)
+        fail(422, "This image contains more than 15 medications. Scan one prescription or section at a time so none are left out.");
       const colors = ["purple", "green", "amber", "blue"];
       const medications = (
         Array.isArray(output.medications) ? output.medications : []
@@ -1305,7 +1307,7 @@ export async function createApp(options = {}) {
         id: newId(),
         householdId: req.user.householdId,
         filename: path.basename(req.file.originalname).slice(0, 150),
-        text: String(output.text || "").slice(0, 30_000),
+        text: String(output.text || "").slice(0, 50_000),
         engine: output.engine || "unknown",
         imageQuality: output.imageQuality,
         extraction: output.extraction,
@@ -1316,7 +1318,7 @@ export async function createApp(options = {}) {
         plan: buildPrescriptionPlan(medications, {
           startDate: dateInZone(new Date(), patient.timeZone),
           timeZone: patient.timeZone,
-          prescriptionText: String(output.text || "").slice(0, 30_000),
+          prescriptionText: String(output.text || "").slice(0, 50_000),
         }),
         status: "draft",
         version: 1,

@@ -51,6 +51,8 @@ quota failures do not trigger a model switch. When Google identifies an
 unsupported schema format, or returns its exact generic invalid-argument
 response, the reader makes one compatibility attempt in JSON mode.
 The same strict server validation and source checks apply to either format.
+Unused top-level response metadata is discarded; individual medication fields,
+uncertainty markers and supporting source text retain their strict checks.
 The server rejects unconsented requests before contacting Google. It bounds the request time and
 response size, validates extracted fields, and leaves uncertain instructions
 empty. A quota or connection error offers a retry; the app does not activate a
@@ -75,6 +77,10 @@ dose changes and conditional instructions such as “if needed.” These require
 separate checked plan; the app does not infer a new start date or flatten dose
 changes into one fixed amount. Whole-document instructions are checked as well
 as individual medication lines.
+
+Each image can contain up to 15 medications. Larger lists are rejected with a
+request to scan one prescription or section at a time; no rows are silently
+left out of an automatic plan.
 
 Each extracted item has a stable candidate identifier so correcting a medicine
 name keeps it linked to its source instructions. Confirmation validates the
