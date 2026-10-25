@@ -1,7 +1,11 @@
 import { z } from "zod";
 import sharp from "sharp";
+import { createHash } from "node:crypto";
 
-const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
+const DEFAULT_MODEL = "gemini-2.5-flash";
+const MODEL_SLUG = /^gemini-(?:\d+(?:\.\d+)?-)?flash(?:-lite)?(?:-(?:latest|preview(?:-\d{2}-\d{2})?|\d{3}|\d{2}-\d{2}))?$/;
+const modelCaches = new WeakMap();
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const FIELDS = ["name", "strength", "dose", "frequency", "instructions", "times", "durationDays"];
 const stringField = (max) => z.string().max(max).nullable().transform((value) => value?.trim() || "");
@@ -186,6 +190,42 @@ async function validateImage(buffer, mimeType) {
   }
 }
 
+function cacheFor(fetchImpl) {
+  if (!modelCaches.has(fetchImpl)) modelCaches.set(fetchImpl, new Map());
+  return modelCaches.get(fetchImpl);
+}
+
+function modelRank(name) {
+  if (name === "gemini-2.5-flash-lite") return 100_000;
+  const version = Number(/^gemini-(\d+(?:\.\d+)?)-/.exec(name)?.[1] || 0);
+  return (name.includes("-lite") ? 10_000 : 0) + (!name.includes("preview") ? 1000 : 0) + version * 10;
+}
+
+async function discoverModel(fetchImpl, apiKey, signal, excluded) {
+  const available = new Set();
+  let pageToken = "";
+  for (let page = 0; page < 3; page++) {
+    const url = `${API_ROOT}/models?pageSize=20${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+    const response = await fetchImpl(url, { method: "GET", headers: { "x-goog-api-key": apiKey }, signal });
+    if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new PrescriptionVisionError(503, "The handwriting reader could not find an available model. Check the provider connection.");
+    }
+    const result = JSON.parse(await limitedBody(response));
+    if (!Array.isArray(result.models)) throw new PrescriptionVisionError(502, "The handwriting reader returned an invalid model list.");
+    for (const entry of result.models) {
+      if (typeof entry?.name !== "string" || !entry.name.startsWith("models/")) continue;
+      const name = entry.name.slice(7);
+      if (name.length <= 100 && MODEL_SLUG.test(name) && name !== excluded && Array.isArray(entry.supportedGenerationMethods) && entry.supportedGenerationMethods.includes("generateContent")) available.add(name);
+    }
+    if (available.has("gemini-2.5-flash-lite")) break;
+    if (!result.nextPageToken) break;
+    if (typeof result.nextPageToken !== "string" || result.nextPageToken.length > 2048) throw new PrescriptionVisionError(502, "The handwriting reader returned an invalid model list.");
+    pageToken = result.nextPageToken;
+  }
+  return [...available].sort((a,b) => modelRank(b) - modelRank(a) || b.localeCompare(a))[0] || "";
+}
+
 // The caller must enforce explicit per-upload external-processing consent.
 // No provider is contacted unless this operation is explicitly selected and a
 // key is supplied. Billing and free-tier quotas belong to the provider account.
@@ -194,11 +234,14 @@ export async function readPrescriptionVision(buffer, {
   apiKey = configuredKey(),
   fetchImpl = fetch,
   timeoutMs = 35_000,
+  model = process.env.GEMINI_MODEL || "",
 } = {}) {
   if (typeof apiKey !== "string" || !apiKey.trim()) throw new PrescriptionVisionError(503, "Handwriting reading is not connected. Use the local reader or connect a provider.");
   if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) throw new PrescriptionVisionError(415, "Handwriting reading supports JPG, PNG and WebP images.");
   if (!Buffer.isBuffer(buffer) || !buffer.length) throw new PrescriptionVisionError(400, "Choose a prescription image.");
   if (buffer.length > 4 * 1024 * 1024) throw new PrescriptionVisionError(413, "Image must be 4 MB or smaller.");
+  const explicitModel = typeof model === "string" ? model.trim() : "";
+  if ((model && !explicitModel) || (explicitModel && (explicitModel.length > 100 || !MODEL_SLUG.test(explicitModel)))) throw new PrescriptionVisionError(503, "The configured handwriting model is invalid. Use a supported Gemini Flash model name.");
   await validateImage(buffer, mimeType);
   const controller = new AbortController();
   let timer;
@@ -211,23 +254,44 @@ export async function readPrescriptionVision(buffer, {
   });
   try {
     const operation = (async () => {
-      const response = await fetchImpl(ENDPOINT, {
+      const apiKeyHeader = apiKey.trim();
+      const cache = cacheFor(fetchImpl);
+      const scope = createHash("sha256").update(apiKeyHeader).digest("hex");
+      const cached = cache.get(scope);
+      let selectedModel = explicitModel || (cached?.expires > Date.now() ? cached.model : DEFAULT_MODEL);
+      const payload = {
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts: [
+          { text: "Transcribe the attached prescription faithfully into the specified draft schema." },
+          { inlineData: { mimeType, data: buffer.toString("base64") } },
+        ] }],
+        generationConfig: {
+          temperature: 0, maxOutputTokens: 8192,
+          responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA,
+        },
+      };
+      const generate = (name) => fetchImpl(`${API_ROOT}/models/${name}:generateContent`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": apiKey.trim() },
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKeyHeader },
         signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: "user", parts: [
-            { text: "Transcribe the attached prescription faithfully into the specified draft schema." },
-            { inlineData: { mimeType, data: buffer.toString("base64") } },
-          ] }],
-          generationConfig: {
-            temperature: 0, maxOutputTokens: 8192,
-            responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA,
-            thinkingConfig: { thinkingBudget: 0 },
-          },
-        }),
+        body: JSON.stringify({ ...payload, generationConfig: {
+          ...payload.generationConfig,
+          ...(name === DEFAULT_MODEL ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        } }),
       });
+      let response = await generate(selectedModel);
+      if (response.status === 404 && !explicitModel) {
+        await response.body?.cancel?.().catch(() => {});
+        cache.delete(scope);
+        const discovered = await discoverModel(fetchImpl, apiKeyHeader, controller.signal, selectedModel);
+        if (!discovered) throw new PrescriptionVisionError(503, "The configured handwriting model is unavailable and no supported Flash model was found. Check the provider connection.");
+        selectedModel = discovered;
+        response = await generate(selectedModel);
+        if (response.ok) {
+          if (cache.size >= 64) cache.delete(cache.keys().next().value);
+          cache.set(scope, { model: selectedModel, expires: Date.now() + 10 * 60_000 });
+        }
+      }
       if (!response.ok) {
         // Keep provider response bodies private. Log only a bounded HTTP status
         // and known diagnostic categories so deployments can be repaired without
@@ -259,7 +323,7 @@ export async function readPrescriptionVision(buffer, {
       const result = resultSchema.parse(JSON.parse(json));
       return {
         text: result.text,
-        engine: "gemini-2.5-flash",
+        engine: selectedModel,
         confidenceScore: null,
         confidenceMeaning: null,
         criticalityFlag: true,

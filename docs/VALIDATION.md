@@ -12,6 +12,8 @@ npm run build
 
 Playwright starts the development stack if one is not running. It uses system Chromium when available; other hosts may need `npx playwright install chromium` and browser OS dependencies. CI runs these suites and retains browser traces/screenshots on failure.
 
+## Historical verification
+
 | Suite | Cases | Coverage |
 | --- | ---: | --- |
 | Node | 57 | API access, review gates, scheduling/timezones, bounded schedule pages, consent, invitations, persistence, secret guards, PostgreSQL TLS, deployment configuration and Node OCR/Python parity. |
@@ -20,7 +22,7 @@ Playwright starts the development stack if one is not running. It uses system Ch
 | Python | 21 | OCR/parser validation, service authorization and attention-rule boundaries. |
 | Browser | 17 | Public homepage without API requests or embedded auth forms, separate sign-in/register/demo pages, legacy access-link handling, return destinations, delayed-session races, responsive layouts, auth recovery, invitations, OCR review, medication management, check-ins, settings, exports, full 90-day scheduling and local deployment key generation. |
 
-The suites passed **114 cases: 57 Node, 10 MongoDB, 9 PostgreSQL, 21 Python and 17 browser scenarios** across the completed verification runs. The current homepage/auth-routing revision passed all 57 Node tests, the full 17-case browser suite and the production build, with no failures or skipped browser cases. The current browser run used the local SQLite/Python development stack, not a hosted production database. The unchanged storage/intelligence implementation previously passed all 10 MongoDB, 9 PostgreSQL and 21 Python tests; the earlier 12 application browser scenarios also passed against a disposable PostgreSQL database. The production dependency audit passed in that verification.
+Earlier verification runs passed **114 cases: 57 Node, 10 MongoDB, 9 PostgreSQL, 21 Python and 17 browser scenarios**. These are historical counts, not the current suite totals. That homepage/auth-routing revision passed all 57 Node tests, the full 17-case browser suite and the production build, with no failures or skipped browser cases. Its browser run used the local SQLite/Python development stack, not a hosted production database. The storage/intelligence implementation previously passed all 10 MongoDB, 9 PostgreSQL and 21 Python tests; the earlier 12 application browser scenarios also passed against a disposable PostgreSQL database. The production dependency audit passed in that verification.
 
 The public-page checks cover a healthy, scrollable homepage when every API request would fail, a separate sign-in destination, refreshing deep links, returning to a requested workspace page, and keeping the homepage public while signed in. Authentication checks include retaining entered credentials after an outage, rejecting malformed responses, discarding a stale unauthorized session response after successful authentication, and signing out to the homepage. The key helper verifies canonical key generation, explicit clipboard copying, denied-clipboard fallback, no network/storage writes and clearing on exit/reload.
 
@@ -30,6 +32,14 @@ Run `npm run test:postgres` with `RECOVERTRACK_TEST_POSTGRES_URL` pointing to a 
 
 Managed Atlas connectivity, external delivery, production TLS/MFA and clinical outcomes are not covered by these suites.
 
+## Current verification — 25 October 2026
+
+The full **103 Node tests**, **20-case browser suite** and **21 Python tests** passed during the handwriting-provider activation work: **144 automated checks** in total. The production build and staged/build secret checks also passed. The provider regressions cover sensitive-variable spelling, safe error diagnostics, bounded model discovery, model exclusions and explicit override behaviour.
+
+Live checks at [recovertrack-pink.vercel.app](https://recovertrack-pink.vercel.app/) confirmed HTTP 200 readiness with encrypted PostgreSQL storage, registration, authenticated sessions and actual built-in OCR on a fictional prescription. Extraction created a draft without scheduling medication. Unreviewed confirmation was rejected; reviewed confirmation created two medication courses and eight doses. Reloading restored the saved records, and logout protected them from an anonymous request. No real patient data was used in these checks.
+
+The Google key is configured privately as a Sensitive environment variable, and the app detects the optional handwriting reader. An actual, consented fictional-image request returned HTTP 404 for the configured Google model. Model selection is under repair, so successful handwriting extraction is **not yet verified**. Built-in OCR remains available. Provider configuration alone does not establish recognition accuracy.
+
 ## Vercel function verification
 
 The Node adapter matches 89 attention-rule and 24 parser reference cases generated from the Python implementation. Its tests also exercise actual OCR, image validation, authorization and limits.
@@ -38,7 +48,7 @@ Vercel handler integrations use real MongoDB 8 or PostgreSQL 17 and actual OCR. 
 
 Vercel's `@vercel/node` 27.0.1 builder traced the function for Node.js 24. The PostgreSQL-enabled materialized bundle contained 969 paths and occupied about 114 MB, including worker, WASM, English language data and native image processing. Eight isolated package checks verified readiness, secure registration, real OCR, mandatory review, confirmed 90-day scheduling, a bounded final-week response, fresh-instance persistence and encrypted payloads. OCR took 664 ms in that local check. Private environment, data and provider/cache directories were absent from the function file list.
 
-These runtime and packaging checks were local. The separate-homepage/auth revision is now published at `recovertrack-pink.vercel.app`: `/`, `/signin`, `/register` and `/demo` return HTTP 200, and the deployed main JavaScript and stylesheet match the tested production build byte-for-byte. After this deployment, API health still returned HTTP 503 with `database_unreachable`. Database URL and encryption-key format validation now pass, and the owner confirmed connecting Neon to Production, but database initialization has not completed. The private production configuration cannot be inspected from this workspace. Successful live database readiness, login, OCR and persistence remain separate release checks.
+The packaging measurements above were local. An earlier public deployment served the frontend but returned HTTP 503 with `database_unreachable`; connecting Neon Free to Production and redeploying with the preserved encryption key resolved that failure. The current production readiness, authentication, built-in OCR and persistence checks are recorded above. Handwriting-provider activation is a separate check and is not implied by a healthy database or frontend.
 
 ## Docker verification
 

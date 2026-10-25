@@ -57,6 +57,12 @@ variable spelling `Gemini_API_Key` is also accepted; Vercel does not allow
 renaming a saved Sensitive variable. The canonical uppercase name takes
 precedence when both are present. Redeploy after saving either setting.
 
+`GEMINI_MODEL` can select a supported Flash text/vision model explicitly. With
+no override, an unavailable default triggers discovery of Google's currently
+available Flash/Lite models and one retry. Pro, image-generation, audio and
+live models are excluded. Authentication failures and quota errors do not
+trigger a model switch.
+
 See [prescription recognition](PRESCRIPTION_RECOGNITION.md) for extraction,
 review, provider quotas and scheduling limits. A configured key alone does not
 establish provider connectivity or recognition accuracy.
@@ -111,6 +117,7 @@ If a separate HTTPS API already exists, `npm run configure:vercel` can generate 
 | `MONGODB_DATABASE`                      | Database name; default `recovertrack`.                                                                              |
 | `DATA_ENCRYPTION_KEY`                   | Required stable key for hosted records; optional locally if a key file is used.                                     |
 | `GEMINI_API_KEY` / `Gemini_API_Key`     | Optional private Google handwriting-reader key. Uppercase takes precedence. Never expose it through `VITE_`.        |
+| `GEMINI_MODEL`                         | Optional Flash text/vision model override. The default can discover an available replacement after a model 404.     |
 | `COOKIE_SECURE` / `TRUST_PROXY`         | Enabled by the Vercel/Render entrypoints; configure explicitly behind other trusted HTTPS proxies.                  |
 | `ALLOWED_ORIGINS`                       | Accepted browser origins for mutations; needed for a separate frontend/backend deployment.                          |
 | `PORT` / `API_PORT`, `API_HOST`         | Long-running API port/interface; defaults 3001 and `0.0.0.0`.                                                       |

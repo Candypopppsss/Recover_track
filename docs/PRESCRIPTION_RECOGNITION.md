@@ -33,7 +33,12 @@ establish that a recognized drug name or dose is correct.
 3. On each upload, explicitly select handwriting recognition and agree to send
    that image to Google. The built-in reader stays the default.
 
-This uses Gemini 2.5 Flash with a structured response. The server rejects
+This uses a Gemini Flash model with a structured response. If the default
+model is unavailable, the server lists Google's currently available Flash/Lite
+models and retries once under the same time limit. It excludes Pro,
+image-generation, live and audio models. An explicit `GEMINI_MODEL` override
+is validated and used without an automatic replacement. Key-permission and
+quota failures do not trigger a model switch. The server rejects
 unconsented requests before contacting Google. It bounds the request time and
 response size, validates extracted fields, and leaves uncertain instructions
 empty. A quota or connection error offers a retry; the app does not activate a

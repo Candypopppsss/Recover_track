@@ -143,13 +143,104 @@ test("provider diagnostics distinguish connection failures without exposing raw 
     [404,"NOT_FOUND",/model is unavailable/],
     [400,"INVALID_ARGUMENT",/request configuration/],
   ]) {
-    await assert.rejects(call({fetchImpl:async()=>Response.json({error:{status:reason==="API_KEY_INVALID"?"INVALID_ARGUMENT":reason,message:"private-provider-diagnostic",details:[{reason}]}},{status})}),error=>{
+    await assert.rejects(call({model:"gemini-2.5-flash",fetchImpl:async()=>Response.json({error:{status:reason==="API_KEY_INVALID"?"INVALID_ARGUMENT":reason,message:"private-provider-diagnostic",details:[{reason}]}},{status})}),error=>{
       assert.match(error.message,message);
       assert.ok(!error.message.includes("private-provider-diagnostic"));
       return true;
     });
   }
   assert.ok(logs.every(message=>!message.includes("private-provider-diagnostic") && !message.includes(key)));
+});
+
+test("retired default discovers an available Flash model, retries once and caches per key", async () => {
+  const requests = [];
+  const success = mockReader();
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, options });
+    assert.ok(url.startsWith("https://generativelanguage.googleapis.com/v1beta/"));
+    assert.ok(!url.includes(key));
+    if (options.method === "GET") return Response.json({ models: [
+      { name: "models/gemini-3-pro", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-2.5-flash-image", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-2.5-flash-live", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/../../evil", supportedGenerationMethods: ["generateContent"] },
+      { name: "https://evil.example/gemini-3-flash", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3-flash-preview", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-2.5-flash-lite", supportedGenerationMethods: ["generateContent"] },
+    ] });
+    if (url.includes("/gemini-2.5-flash:")) return new Response("", { status: 404 });
+    assert.ok(url.endsWith("/gemini-2.5-flash-lite:generateContent"));
+    assert.equal(JSON.parse(options.body).generationConfig.thinkingConfig, undefined);
+    return success(url, options);
+  };
+  const result = await call({ fetchImpl });
+  assert.equal(result.engine, "gemini-2.5-flash-lite");
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].url, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=20");
+  assert.equal(requests[1].options.headers["x-goog-api-key"], key);
+  await call({ fetchImpl });
+  assert.equal(requests.length, 4);
+  assert.ok(requests[3].url.endsWith("/gemini-2.5-flash-lite:generateContent"));
+  await call({ fetchImpl, apiKey: "other-test-project" });
+  assert.equal(requests.length, 7);
+  assert.ok(requests[4].url.endsWith("/gemini-2.5-flash:generateContent"));
+});
+
+test("permission and quota errors never trigger model discovery or another generation", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  for (const status of [401, 403, 429]) {
+    let count = 0;
+    await assert.rejects(call({ fetchImpl: async (_url, options) => {
+      count++;
+      assert.equal(options.method, "POST");
+      return new Response("", { status });
+    } }), { status: 503 });
+    assert.equal(count, 1);
+  }
+});
+
+test("explicit model overrides are validated and never silently replaced", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let count = 0;
+  await assert.rejects(call({ model: "gemini-3-flash-preview", fetchImpl: async (url, options) => {
+    count++;
+    assert.ok(url.endsWith("/gemini-3-flash-preview:generateContent"));
+    assert.equal(options.method, "POST");
+    assert.equal(JSON.parse(options.body).generationConfig.thinkingConfig, undefined);
+    return new Response("", { status: 404 });
+  } }), { status: 503 });
+  assert.equal(count, 1);
+  for (const model of ["../../outside", "https://evil.example", "gemini-3-pro", "gemini-2.5-flash-image", "gemini-2.5-flash-live", "gemini-2.5-flash-tts"]) {
+    await assert.rejects(call({ model, fetchImpl: () => assert.fail("invalid model must not contact provider") }), { status: 503 });
+  }
+});
+
+test("model discovery is limited to three bounded pages and ignores unsupported model types", async () => {
+  let pages = 0;
+  await assert.rejects(call({ fetchImpl: async (_url, options) => {
+    if (options.method === "POST") return new Response("", { status: 404 });
+    pages++;
+    return Response.json({ models: [
+      { name: "models/gemini-3-pro", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3-flash-preview", supportedGenerationMethods: ["embedContent"] },
+      { name: "models/gemini-2.5-flash-native-audio", supportedGenerationMethods: ["generateContent"] },
+    ], nextPageToken: `page-${pages}` });
+  } }), { status: 503 });
+  assert.equal(pages, 3);
+  await assert.rejects(call({ fetchImpl: async (_url, options) => options.method === "POST" ? new Response("", { status: 404 }) : new Response("x".repeat(70_000)) }), { status: 502 });
+});
+
+test("a discovered latest Flash model is returned as the actual engine", async () => {
+  const success = mockReader();
+  const result = await call({ fetchImpl: async (url, options) => {
+    if (options.method === "GET") return Response.json({ models: [
+      { name: "models/gemini-3.1-flash-lite-preview", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3-flash-preview", supportedGenerationMethods: ["generateContent"] },
+    ] });
+    if (url.includes("/gemini-2.5-flash:")) return new Response("", { status: 404 });
+    return success(url, options);
+  } });
+  assert.equal(result.engine, "gemini-3.1-flash-lite-preview");
 });
 
 test("oversized provider responses and invalid structured medication fields fail closed", async () => {
