@@ -2,20 +2,20 @@
 .prescription-scan-summary .upload-state { margin-bottom: 0; }
 .prescription-scan-summary .review-warning { margin: 0; }
 .prescription-scan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.prescription-source { border: 1px solid var(--border, #d7dece); border-radius: 12px; padding: 12px 14px; }
-.prescription-source summary { cursor: pointer; color: var(--text, #163d32); font-size: 13px; font-weight: 600; }
+.prescription-source { border: 1px solid var(--border, #d4d4d4); border-radius: 12px; padding: 12px 14px; }
+.prescription-source summary { cursor: pointer; color: var(--text, #333333); font-size: 13px; font-weight: 600; }
 .prescription-source img { display: block; max-width: 100%; max-height: 430px; margin: 14px auto 0; object-fit: contain; border-radius: 7px; }
-.prescription-completeness { margin: 0 0 14px; color: #79531a; font-size: 12px; line-height: 1.65; }
-.review-medication input[data-missing="true"] { border-color: #b79450; background: #fffcf3; }
+.prescription-completeness { margin: 0 0 14px; color: #333333; font-size: 12px; line-height: 1.65; }
+.review-medication input[data-missing="true"] { border-color: #737373; background: #ffffff; }
 .prescription-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 10px; }
 .prescription-frequency p { flex: 1; min-width: 180px; margin: 0; }
-.prescription-time-source { color: var(--muted, #61715e); font-size: 12px; line-height: 1.6; margin: 6px 0 12px; }
+.prescription-time-source { color: var(--muted, #525252); font-size: 12px; line-height: 1.6; margin: 6px 0 12px; }
 .prescription-empty { text-align: center; padding: 18px 12px; }
 .prescription-empty h3 { margin: 0 0 10px; }
-.prescription-empty p { max-width: 540px; margin: 0 auto 16px; color: var(--muted, #61715e); line-height: 1.7; }
+.prescription-empty p { max-width: 540px; margin: 0 auto 16px; color: var(--muted, #525252); line-height: 1.7; }
 .prescription-empty .prescription-scan-actions { justify-content: center; }
-.prescription-review-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--border, #d7dece); border-radius: 12px; background: #f4f7ef; }
-.prescription-review-all p { margin: 0; font-size: 12px; color: var(--muted, #61715e); }
+.prescription-review-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--border, #d4d4d4); border-radius: 12px; background: #f5f5f5; }
+.prescription-review-all p { margin: 0; font-size: 12px; color: var(--muted, #525252); }
 .prescription-raw-text { margin-top: 6px; }
 .prescription-raw-text pre { max-height: 230px; overflow: auto; }
 @media (max-width: 600px) {

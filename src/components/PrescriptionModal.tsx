@@ -586,18 +586,18 @@ export default function PrescriptionModal({
                 <p className="prescription-time-source">Reminder times chosen here. Confirm they match your prescribed instructions.</p>
               )}
               <div className="color-field">
-                <span>Schedule color</span>
+                <span>Schedule marker</span>
                 {(["purple", "green", "amber", "blue"] as Color[]).map(
-                  (color) => (
+                  (color, marker) => (
                     <button
                       type="button"
-                      aria-label={`Use ${color} color`}
+                      aria-label={`Use schedule marker ${marker + 1}`}
                       aria-pressed={draft.color === color}
                       className={`color-option ${color} ${draft.color === color ? "selected" : ""}`}
                       key={color}
                       onClick={() => update(index, "color", color)}
                     >
-                      {draft.color === color && <Check size={13} />}
+                      {draft.color === color ? <Check size={13} /> : marker + 1}
                     </button>
                   ),
                 )}

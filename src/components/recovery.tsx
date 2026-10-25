@@ -190,13 +190,13 @@ export function AdherenceChart({ large = false }: { large?: boolean }) {
           <CartesianGrid
             strokeDasharray="3 5"
             vertical={false}
-            stroke="#e7e9df"
+            stroke="#ededed"
           />
           <XAxis
             dataKey="day"
             axisLine={false}
             tickLine={false}
-            tick={{ fontSize: 11, fill: "#69776d" }}
+            tick={{ fontSize: 11, fill: "#737373" }}
             dy={7}
           />
           <YAxis
@@ -205,22 +205,22 @@ export function AdherenceChart({ large = false }: { large?: boolean }) {
             tickFormatter={(v) => `${v}%`}
             axisLine={false}
             tickLine={false}
-            tick={{ fontSize: 10, fill: "#69776d" }}
+            tick={{ fontSize: 10, fill: "#737373" }}
           />
           <Tooltip
             contentStyle={{
-              border: "1px solid #e1e6db",
-              borderRadius: 12,
+              border: "1px solid #e5e5e5",
+              borderRadius: 8,
               fontSize: 12,
             }}
             formatter={(value) => [`${value ?? "—"}%`, "Recorded adherence"]}
-            cursor={{ fill: "#edf2e9" }}
+            cursor={{ fill: "#f5f5f5" }}
           />
           <Bar
             isAnimationActive={false}
             dataKey="adherence"
-            fill="#2f6854"
-            radius={[5, 5, 0, 0]}
+            fill="#171717"
+            radius={[3, 3, 0, 0]}
           />
         </BarChart>
       </ResponsiveContainer>
@@ -256,32 +256,32 @@ export function PainChart() {
         >
           <defs>
             <linearGradient id="painFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#7ba58a" stopOpacity={0.25} />
-              <stop offset="100%" stopColor="#7ba58a" stopOpacity={0} />
+              <stop offset="0%" stopColor="#171717" stopOpacity={0.09} />
+              <stop offset="100%" stopColor="#171717" stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid
             strokeDasharray="3 5"
             vertical={false}
-            stroke="#e7e9df"
+            stroke="#ededed"
           />
           <XAxis
             dataKey="day"
             axisLine={false}
             tickLine={false}
-            tick={{ fontSize: 11, fill: "#69776d" }}
+            tick={{ fontSize: 11, fill: "#737373" }}
           />
           <YAxis
             domain={[0, 10]}
             ticks={[0, 5, 10]}
             axisLine={false}
             tickLine={false}
-            tick={{ fontSize: 10, fill: "#69776d" }}
+            tick={{ fontSize: 10, fill: "#737373" }}
           />
           <Tooltip
             contentStyle={{
-              border: "1px solid #e1e6db",
-              borderRadius: 12,
+              border: "1px solid #e5e5e5",
+              borderRadius: 8,
               fontSize: 12,
             }}
           />
@@ -290,10 +290,10 @@ export function PainChart() {
             type="monotone"
             dataKey="pain"
             name="Self-reported pain"
-            stroke="#2f6854"
+            stroke="#171717"
             strokeWidth={2.5}
             fill="url(#painFill)"
-            dot={{ r: 3, fill: "#2f6854", strokeWidth: 2, stroke: "white" }}
+            dot={{ r: 3, fill: "#171717", strokeWidth: 2, stroke: "white" }}
           />
         </AreaChart>
       </ResponsiveContainer>
@@ -309,10 +309,10 @@ export function RiskCard({ detailed = false }: { detailed?: boolean }) {
   const score = risk.score;
   const color =
     risk.level === "high"
-      ? "#d48b70"
+      ? "#171717"
       : risk.level === "moderate"
-        ? "#d1a14e"
-        : "#76a68d";
+        ? "#626262"
+        : "#929292";
   const circumference = 2 * Math.PI * 51;
   return (
     <section className="card risk-card">
@@ -328,7 +328,7 @@ export function RiskCard({ detailed = false }: { detailed?: boolean }) {
               cy="63"
               r="51"
               fill="none"
-              stroke="#f0f2ef"
+              stroke="#eeeeee"
               strokeWidth="9"
             />
             <circle

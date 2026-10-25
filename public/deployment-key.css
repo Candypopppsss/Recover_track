@@ -1,8 +1,8 @@
 :root {
   color-scheme: light;
-  color: #173f33;
-  background: #f7f6f0;
-  font-family: "Segoe UI", Arial, sans-serif;
+  color: #111111;
+  background: #ffffff;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 }
@@ -24,11 +24,11 @@ a {
 button:focus-visible,
 input:focus-visible,
 a:focus-visible {
-  outline: 3px solid #7f9854;
+  outline: 3px solid #111111;
   outline-offset: 4px;
 }
 .page-header {
-  max-width: 1060px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 28px 40px;
   display: flex;
@@ -50,33 +50,33 @@ a:focus-visible {
 }
 .owner-label {
   font-size: 11px;
-  color: #69765e;
-  border: 1px solid #d8decd;
+  color: #666666;
+  border: 1px solid #e5e5e5;
   border-radius: 5px;
   padding: 7px 10px;
 }
 .page-content {
   max-width: 980px;
-  margin: 30px auto 0;
+  margin: 44px auto 0;
   padding: 0 40px 30px;
 }
 .eyebrow,
 .section-number {
-  color: #657856;
-  font-size: 9px;
+  color: #666666;
+  font-size: 10px;
   font-weight: 650;
   letter-spacing: 1.5px;
 }
 h1 {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
   font-size: clamp(33px, 5vw, 46px);
-  line-height: 1.14;
-  font-weight: 400;
-  letter-spacing: -1.5px;
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -1.4px;
   margin: 16px 0 17px;
 }
 .intro > p {
-  color: #5a6c5c;
+  color: #666666;
   max-width: 590px;
   font-size: 14px;
   line-height: 1.9;
@@ -85,20 +85,20 @@ h1 {
 .existing-key-notice {
   padding: 19px 22px;
   margin: 30px 0 35px;
-  background: #f2eedd;
-  border: 1px solid #e3dcc5;
+  background: #fafafa;
+  border: 1px solid #dedede;
   border-radius: 7px;
 }
 .existing-key-notice h2 {
   font-size: 13px;
   font-weight: 650;
-  color: #6b5931;
+  color: #333333;
   margin: 0 0 7px;
 }
 .existing-key-notice p {
   font-size: 12px;
   line-height: 1.85;
-  color: #75633a;
+  color: #666666;
   margin: 0;
 }
 .setup-grid {
@@ -108,21 +108,21 @@ h1 {
   gap: 45px;
 }
 .key-panel {
-  border: 1px solid #d8dfce;
-  border-radius: 9px;
-  background: #fffefa;
+  border: 1px solid #e5e5e5;
+  border-radius: 10px;
+  background: #ffffff;
   padding: 28px;
 }
 .key-panel h2,
 .instructions h2 {
   margin: 12px 0 12px;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
   font-size: 25px;
-  font-weight: 400;
+  font-weight: 600;
   letter-spacing: -0.5px;
 }
 .key-panel > p {
-  color: #626f59;
+  color: #666666;
   font-size: 12px;
   line-height: 1.85;
   margin: 0 0 21px;
@@ -139,31 +139,31 @@ h1 {
 }
 .button:disabled {
   cursor: default;
-  color: #64715c;
-  background: #f1f3eb;
-  border-color: #e0e5d7;
+  color: #777777;
+  background: #f5f5f5;
+  border-color: #e5e5e5;
 }
 .primary {
-  background: #143d33;
+  background: #111111;
   color: #fff;
   width: 100%;
 }
 .primary:hover {
-  background: #245341;
+  background: #333333;
 }
 .secondary {
-  background: #fffefa;
-  color: #385a37;
-  border-color: #cdd8c0;
+  background: #ffffff;
+  color: #222222;
+  border-color: #d4d4d4;
 }
 .secondary:hover:not(:disabled) {
-  background: #eff3e7;
+  background: #f5f5f5;
 }
 .key-label {
   display: block;
   font-size: 11px;
   font-weight: 550;
-  color: #5d7053;
+  color: #555555;
   margin: 23px 0 9px;
 }
 #generated-key {
@@ -171,16 +171,16 @@ h1 {
   min-width: 0;
   min-height: 45px;
   padding: 12px;
-  border: 1px solid #d3ddc5;
+  border: 1px solid #d4d4d4;
   border-radius: 5px;
-  background: #f9fbf4;
-  color: #254a2c;
+  background: #fafafa;
+  color: #222222;
   font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
   font-size: 12px;
 }
 #generated-key::placeholder {
-  font-family: "Segoe UI", Arial, sans-serif;
-  color: #65765c;
+  font-family: "Inter", "Segoe UI", Arial, sans-serif;
+  color: #777777;
 }
 .key-actions {
   display: grid;
@@ -192,11 +192,11 @@ h1 {
   margin: 16px 0 0;
   font-size: 10px;
   line-height: 1.8;
-  color: #6a785e;
+  color: #666666;
 }
 .key-panel .status {
   margin: 13px 0 0;
-  color: #3f6635;
+  color: #333333;
   font-size: 11px;
   line-height: 1.8;
 }
@@ -206,10 +206,10 @@ h1 {
 .key-panel .error {
   padding: 12px;
   margin: 15px 0 0;
-  border: 1px solid #ead9ca;
+  border: 1px solid #d4d4d4;
   border-radius: 5px;
-  background: #f8eee6;
-  color: #7c4937;
+  background: #fafafa;
+  color: #333333;
   font-size: 11px;
   line-height: 1.8;
 }
@@ -231,7 +231,7 @@ h1 {
   display: flex;
   align-items: flex-start;
   gap: 13px;
-  color: #5e7059;
+  color: #666666;
   font-size: 12px;
   line-height: 1.9;
 }
@@ -242,30 +242,30 @@ h1 {
   width: 23px;
   height: 23px;
   border-radius: 50%;
-  color: #617a4e;
-  background: #e8eddd;
+  color: #555555;
+  background: #f0f0f0;
   font-size: 10px;
   margin-top: 1px;
 }
 .instructions strong {
   font-weight: 600;
-  color: #385436;
+  color: #333333;
 }
 .instructions code {
   font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  color: #355236;
+  color: #333333;
   font-size: 11px;
   overflow-wrap: anywhere;
 }
 .backup-note {
-  border-top: 1px solid #d8dfce;
+  border-top: 1px solid #e5e5e5;
   padding-top: 21px;
   margin-top: 27px;
   font-size: 11px;
-  color: #385436;
+  color: #333333;
 }
 .backup-note p {
-  color: #65755d;
+  color: #666666;
   font-size: 11px;
   line-height: 1.8;
   margin: 7px 0 0;
@@ -277,13 +277,13 @@ h1 {
   gap: 20px;
   padding-top: 28px;
   margin-top: 35px;
-  border-top: 1px solid #dbe1d0;
+  border-top: 1px solid #e5e5e5;
   font-size: 10px;
-  color: #65755d;
+  color: #666666;
   line-height: 1.8;
 }
 .page-footer a {
-  color: #345b37;
+  color: #333333;
   font-weight: 550;
   white-space: nowrap;
 }
@@ -332,7 +332,7 @@ h1 {
   }
   .owner-label {
     padding: 6px 7px;
-    font-size: 9px;
+    font-size: 10px;
   }
   .page-content {
     padding-inline: 18px;

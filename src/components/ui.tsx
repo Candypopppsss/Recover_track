@@ -13,7 +13,7 @@ export function Brand() {
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <circle cx="11.5" cy="33" r="2.2" fill="#d7ed9d" />
+          <circle cx="11.5" cy="33" r="2.2" fill="#bdbdbd" />
         </svg>
       </span>
       <span>RecoverTrack</span>
