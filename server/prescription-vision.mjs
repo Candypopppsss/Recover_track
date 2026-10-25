@@ -229,7 +229,25 @@ export async function readPrescriptionVision(buffer, {
         }),
       });
       if (!response.ok) {
-        await response.body?.cancel?.().catch(() => {});
+        // Keep provider response bodies private. Log only a bounded HTTP status
+        // and known diagnostic categories so deployments can be repaired without
+        // exposing a key, prescription text or Google's raw error message.
+        let reason = "UNKNOWN";
+        try {
+          const diagnostic = JSON.parse(await limitedBody(response));
+          const known = new Set(["API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED", "SERVICE_DISABLED", "BILLING_DISABLED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT", "UNAUTHENTICATED"]);
+          const reasons = [...(Array.isArray(diagnostic.error?.details) ? diagnostic.error.details : []).map(detail => detail?.reason), diagnostic.error?.status];
+          reason = reasons.find(value => known.has(value)) || "UNKNOWN";
+        } catch { /* Error responses never need their raw body displayed. */ }
+        console.warn(`Handwriting provider rejected request: HTTP ${response.status}; ${reason}.`);
+        if (response.status === 401 || reason === "API_KEY_INVALID" || reason === "UNAUTHENTICATED")
+          throw new PrescriptionVisionError(503, "Google rejected the saved handwriting API key. Check the private key setting.");
+        if (response.status === 403)
+          throw new PrescriptionVisionError(503, "Google blocked the handwriting connection. Check the key's API permissions and project access.");
+        if (response.status === 404)
+          throw new PrescriptionVisionError(503, "The configured handwriting model is unavailable. The project owner needs to update the provider connection.");
+        if (response.status === 400)
+          throw new PrescriptionVisionError(502, "Google could not accept the handwriting request configuration. The project owner needs to check the connection.");
         throw new PrescriptionVisionError(response.status === 429 ? 503 : 502,
           response.status === 429 ? "Handwriting reading has reached its current quota. Try the local reader or retry later." : "Handwriting reading is unavailable. Check the provider connection or use the local reader.");
       }

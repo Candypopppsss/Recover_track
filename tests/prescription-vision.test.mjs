@@ -134,6 +134,24 @@ test("provider errors and invalid responses never expose provider body or except
   await assert.rejects(call({ fetchImpl: async () => new Response("", { status: 429 }) }), { status: 503 });
 });
 
+test("provider diagnostics distinguish connection failures without exposing raw errors", async (t) => {
+  const logs=[];
+  t.mock.method(console,"warn",message=>logs.push(message));
+  for(const [status,reason,message] of [
+    [400,"API_KEY_INVALID",/rejected.*API key/],
+    [403,"PERMISSION_DENIED",/API permissions/],
+    [404,"NOT_FOUND",/model is unavailable/],
+    [400,"INVALID_ARGUMENT",/request configuration/],
+  ]) {
+    await assert.rejects(call({fetchImpl:async()=>Response.json({error:{status:reason==="API_KEY_INVALID"?"INVALID_ARGUMENT":reason,message:"private-provider-diagnostic",details:[{reason}]}},{status})}),error=>{
+      assert.match(error.message,message);
+      assert.ok(!error.message.includes("private-provider-diagnostic"));
+      return true;
+    });
+  }
+  assert.ok(logs.every(message=>!message.includes("private-provider-diagnostic") && !message.includes(key)));
+});
+
 test("oversized provider responses and invalid structured medication fields fail closed", async () => {
   await assert.rejects(call({ fetchImpl: async () => new Response("x".repeat(70_000)) }), { status: 502 });
   for (const medicine of [baseMedicine({ durationDays: 200 }), baseMedicine({ times: ["28:00"] }), baseMedicine({ uncertainFields: ["execute"] })]) {
