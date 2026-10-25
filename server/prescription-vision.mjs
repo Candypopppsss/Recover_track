@@ -404,6 +404,17 @@ export async function readPrescriptionVision(buffer, {
   } catch (error) {
     if (error instanceof PrescriptionVisionError) throw error;
     if (controller.signal.aborted) throw new PrescriptionVisionError(504, "Handwriting reading timed out. Try a clearer, cropped image.");
+    if (error instanceof z.ZodError) {
+      const fields = new Set(["text", "medications", "name", "strength", "dose", "frequency", "instructions", "times", "durationDays", "sourceText", "uncertainFields"]);
+      const issues = error.issues.slice(0, 8).map(issue => {
+        const path = issue.path.map(part => typeof part === "number" ? `[${part}]` : fields.has(part) ? part : "[field]").join(".") || "root";
+        const code = /^[a-z_]+$/.test(issue.code) ? issue.code : "invalid";
+        return `${path}:${code}`;
+      });
+      console.warn(`Handwriting response validation failed: ${issues.join(", ")}.`);
+    } else {
+      console.warn(`Handwriting response failed: ${error instanceof SyntaxError ? "invalid_json" : error instanceof TypeError ? "transport_or_format" : "unexpected"}.`);
+    }
     // Provider bodies, keys, image bytes and exception messages are never logged
     // or exposed through this module, including malformed/blocked responses.
     throw new PrescriptionVisionError(502, "The handwriting reader could not return a complete transcription. Try a clearer image or the local reader.");
