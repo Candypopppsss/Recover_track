@@ -311,6 +311,104 @@ test("quota and permission errors on a discovered model never cause another gene
   }
 });
 
+test("an explicitly rejected HTTP schema retries once in JSON mode with the exact schema in the trusted prompt", async (t) => {
+  const logs = [];
+  t.mock.method(console, "warn", (line) => logs.push(line));
+  const success = mockReader();
+  let posts = 0;
+  const result = await call({ fetchImpl: async (url, options) => {
+    posts++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.generationConfig.responseMimeType, "application/json");
+    if (posts === 1) {
+      assert.ok(body.generationConfig.responseSchema);
+      return Response.json({ error: { status: "INVALID_ARGUMENT", message: `Unknown field response_schema nullable is unsupported; private-document ${key}` } }, { status: 400 });
+    }
+    assert.equal(body.generationConfig.responseSchema, undefined);
+    const prompt = body.systemInstruction.parts[0].text;
+    assert.match(prompt, /exact trusted schema/);
+    const schema = JSON.parse(prompt.split("exact trusted schema:\n")[1]);
+    assert.ok(schema.properties.medications.items.required.includes("sourceText"));
+    assert.ok(schema.properties.medications.items.required.includes("uncertainFields"));
+    assert.equal(body.contents[0].parts[1].inlineData.data, bytes.toString("base64"));
+    return success(url, options);
+  } });
+  assert.equal(posts, 2);
+  assert.equal(result.medications[0].reviewRequired, true);
+  assert.ok(logs.some((line) => line.includes("schema_fields_unsupported")));
+  assert.ok(logs.every((line) => !line.includes("private-document") && !line.includes(key)));
+});
+
+test("unknown, thinking, image, size, key and billing errors never trigger schema compatibility", async (t) => {
+  const logs = [];
+  t.mock.method(console, "warn", (line) => logs.push(line));
+  for (const [message, reason, category] of [
+    ["Unrecognized request configuration", "INVALID_ARGUMENT", "unknown"],
+    ["Unknown thinking_config is unsupported", "INVALID_ARGUMENT", "thinking_config_unsupported"],
+    ["Image format is not supported", "INVALID_ARGUMENT", "image_not_supported"],
+    ["Request payload exceeds the size limit", "INVALID_ARGUMENT", "request_size"],
+    ["Invalid response_schema", "API_KEY_INVALID", "schema_fields_unsupported"],
+    ["Invalid response_schema", "BILLING_DISABLED", "schema_fields_unsupported"],
+    ["API key invalid while processing response_schema", "INVALID_ARGUMENT", "unknown"],
+    ["Billing permission denied for response_schema", "INVALID_ARGUMENT", "unknown"],
+  ]) {
+    let posts = 0;
+    await assert.rejects(call({ fetchImpl: async () => {
+      posts++;
+      return Response.json({ error: { status: "INVALID_ARGUMENT", message: `${message}; private-error-detail`, details: [{ reason }] } }, { status: 400 });
+    } }));
+    assert.equal(posts, 1, message);
+    assert.ok(logs.some((line) => line.includes(category)));
+  }
+  assert.ok(logs.every((line) => !line.includes("private-error-detail")));
+});
+
+test("JSON compatibility preserves strict clinical-field validation and only retries once", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  for (const invalidResult of [false, true]) {
+    let posts = 0;
+    await assert.rejects(call({ fetchImpl: async (url, options) => {
+      posts++;
+      if (posts === 1 || !invalidResult) return Response.json({ error: { status: "INVALID_ARGUMENT", message: "Unknown responseSchema field" } }, { status: 400 });
+      return mockReader(baseMedicine({ durationDays: 200 }))(url, options);
+    } }), { status: 502 });
+    assert.equal(posts, 2);
+  }
+});
+
+test("model retries and the single JSON compatibility attempt share a four-generation cap", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let posts = 0;
+  const success = mockReader();
+  const result = await call({ fetchImpl: async (url, options) => {
+    if (options.method === "GET") return Response.json({ models: [
+      { name: "models/gemini-3.1-flash-lite-preview", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3-flash-preview", supportedGenerationMethods: ["generateContent"] },
+    ] });
+    posts++;
+    if (posts <= 2) return new Response("", { status: 404 });
+    if (posts === 3) return Response.json({ error: { status: "INVALID_ARGUMENT", message: "response_schema enum is unsupported" } }, { status: 400 });
+    assert.equal(JSON.parse(options.body).generationConfig.responseSchema, undefined);
+    return success(url, options);
+  } });
+  assert.equal(posts, 4);
+  assert.equal(result.engine, "gemini-3-flash-preview");
+});
+
+test("JSON compatibility retains the original shared timeout", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const keepingEventLoopAlive = setTimeout(() => {}, 1000);
+  let posts = 0;
+  try {
+    await assert.rejects(call({ timeoutMs: 15, fetchImpl: async () => {
+      posts++;
+      if (posts === 1) return Response.json({ error: { status: "INVALID_ARGUMENT", message: "Unknown response_schema field" } }, { status: 400 });
+      return new Promise(() => {});
+    } }), { status: 504 });
+    assert.equal(posts, 2);
+  } finally { clearTimeout(keepingEventLoopAlive); }
+});
+
 test("oversized provider responses and invalid structured medication fields fail closed", async () => {
   await assert.rejects(call({ fetchImpl: async () => new Response("x".repeat(70_000)) }), { status: 502 });
   for (const medicine of [baseMedicine({ durationDays: 200 }), baseMedicine({ times: ["28:00"] }), baseMedicine({ uncertainFields: ["execute"] })]) {

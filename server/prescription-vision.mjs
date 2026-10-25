@@ -226,6 +226,27 @@ async function discoverModel(fetchImpl, apiKey, signal, excluded) {
   return [...available].sort((a,b) => modelRank(b) - modelRank(a) || b.localeCompare(a));
 }
 
+async function providerDiagnostic(response) {
+  let reason = "UNKNOWN";
+  let category = "unknown";
+  try {
+    const diagnostic = JSON.parse(await limitedBody(response));
+    const known = new Set(["API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED", "SERVICE_DISABLED", "BILLING_DISABLED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT", "UNAUTHENTICATED"]);
+    const reasons = [...(Array.isArray(diagnostic.error?.details) ? diagnostic.error.details : []).map(detail => detail?.reason), diagnostic.error?.status];
+    reason = reasons.find(value => known.has(value)) || "UNKNOWN";
+    // Inspect a bounded message only in memory. It must never be logged or
+    // included in an exception: providers may echo document or request data.
+    const message = typeof diagnostic.error?.message === "string" ? diagnostic.error.message.slice(0, 8192) : "";
+    const rejected = /unsupported|not supported|unknown|unrecognized|invalid|not allowed|cannot find|unexpected/i.test(message);
+    const protectedFailure = /\b(?:api[\s_-]*key|billing|quota|permission|unauthenticated|authentication|credentials)\b/i.test(message);
+    if (rejected && /thinking[_ ]?(?:config|budget)|thinkingConfig|thinkingBudget/i.test(message)) category = "thinking_config_unsupported";
+    else if (!protectedFailure && rejected && /response[_ ]?(?:json[_ ]?)?schema|responseSchema|responseJsonSchema|\bnullable\b|\benum\b/i.test(message)) category = "schema_fields_unsupported";
+    else if (rejected && /\bimage\b|inline[_ ]?data|inlineData/i.test(message)) category = "image_not_supported";
+    else if (/(?:request|payload|image).*(?:too large|size limit|exceeds)|(?:too large|size limit|exceeds).*(?:request|payload|image)/i.test(message)) category = "request_size";
+  } catch { /* Unknown/malformed errors remain private and never trigger retries. */ }
+  return { reason, category };
+}
+
 // The caller must enforce explicit per-upload external-processing consent.
 // No provider is contacted unless this operation is explicitly selected and a
 // key is supplied. Billing and free-tier quotas belong to the provider account.
@@ -270,15 +291,23 @@ export async function readPrescriptionVision(buffer, {
           responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA,
         },
       };
-      const generate = (name) => fetchImpl(`${API_ROOT}/models/${name}:generateContent`, {
+      let generationAttempts = 0;
+      const generate = (name, jsonCompatibility = false) => {
+        if (generationAttempts >= 4) throw new PrescriptionVisionError(503, "The handwriting reader could not complete a compatible request. Try again later.");
+        generationAttempts++;
+        const { responseSchema, ...jsonConfig } = payload.generationConfig;
+        return fetchImpl(`${API_ROOT}/models/${name}:generateContent`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": apiKeyHeader },
         signal: controller.signal,
-        body: JSON.stringify({ ...payload, generationConfig: {
-          ...payload.generationConfig,
+        body: JSON.stringify({ ...payload,
+          ...(jsonCompatibility ? { systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\nYour JSON output must follow this exact trusted schema:\n${JSON.stringify(RESPONSE_SCHEMA)}` }] } } : {}),
+          generationConfig: {
+          ...(jsonCompatibility ? jsonConfig : payload.generationConfig),
           ...(name === DEFAULT_MODEL ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         } }),
       });
+      };
       let response = await generate(selectedModel);
       if (response.status === 404 && !explicitModel) {
         console.warn(`Handwriting model ${selectedModel} rejected: HTTP 404.`);
@@ -301,18 +330,28 @@ export async function readPrescriptionVision(buffer, {
           cache.set(scope, { model: selectedModel, expires: Date.now() + 10 * 60_000 });
         }
       }
+      let diagnostic = null;
+      if (response.status === 400) {
+        diagnostic = await providerDiagnostic(response);
+        console.warn(`Handwriting model ${selectedModel} rejected: HTTP 400; ${diagnostic.category}.`);
+        if (diagnostic.category === "schema_fields_unsupported" && ["UNKNOWN", "INVALID_ARGUMENT"].includes(diagnostic.reason) && generationAttempts < 4) {
+          // Some current models accept JSON mode but not the older HTTP schema
+          // field. The exact schema stays in the trusted prompt, and the same
+          // strict server-side validation and source checks still gate output.
+          response = await generate(selectedModel, true);
+          diagnostic = null;
+          if (response.ok && !explicitModel) {
+            if (cache.size >= 64) cache.delete(cache.keys().next().value);
+            cache.set(scope, { model: selectedModel, expires: Date.now() + 10 * 60_000 });
+          }
+        }
+      }
       if (!response.ok) {
         // Keep provider response bodies private. Log only a bounded HTTP status
         // and known diagnostic categories so deployments can be repaired without
         // exposing a key, prescription text or Google's raw error message.
-        let reason = "UNKNOWN";
-        try {
-          const diagnostic = JSON.parse(await limitedBody(response));
-          const known = new Set(["API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED", "SERVICE_DISABLED", "BILLING_DISABLED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT", "UNAUTHENTICATED"]);
-          const reasons = [...(Array.isArray(diagnostic.error?.details) ? diagnostic.error.details : []).map(detail => detail?.reason), diagnostic.error?.status];
-          reason = reasons.find(value => known.has(value)) || "UNKNOWN";
-        } catch { /* Error responses never need their raw body displayed. */ }
-        console.warn(`Handwriting provider rejected model ${selectedModel}: HTTP ${response.status}; ${reason}.`);
+        const { reason, category } = diagnostic || await providerDiagnostic(response);
+        console.warn(`Handwriting provider rejected model ${selectedModel}: HTTP ${response.status}; ${reason}; ${category}.`);
         if (response.status === 401 || reason === "API_KEY_INVALID" || reason === "UNAUTHENTICATED")
           throw new PrescriptionVisionError(503, "Google rejected the saved handwriting API key. Check the private key setting.");
         if (response.status === 403)
