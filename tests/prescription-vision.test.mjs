@@ -409,6 +409,63 @@ test("JSON compatibility retains the original shared timeout", async (t) => {
   } finally { clearTimeout(keepingEventLoopAlive); }
 });
 
+test("only the exact generic INVALID_ARGUMENT message permits one JSON retry and caches that mode", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let posts = 0;
+  const success = mockReader();
+  const fetchImpl = async (url, options) => {
+    posts++;
+    const config = JSON.parse(options.body).generationConfig;
+    if (posts === 1) {
+      assert.ok(config.responseSchema);
+      return Response.json({ error: { status: "INVALID_ARGUMENT", message: "Request contains an invalid argument." } }, { status: 400 });
+    }
+    assert.equal(config.responseSchema, undefined);
+    assert.equal(config.responseMimeType, "application/json");
+    return success(url, options);
+  };
+  await call({ fetchImpl });
+  assert.equal(posts, 2);
+  await call({ fetchImpl });
+  assert.equal(posts, 3);
+});
+
+test("specific generic-looking messages and known key, billing and quota metadata do not retry", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  for (const [message, reason] of [
+    ["Request contains an invalid argument: temperature.", "INVALID_ARGUMENT"],
+    ["Request contains an invalid argument.", "API_KEY_INVALID"],
+    ["Request contains an invalid argument.", "BILLING_DISABLED"],
+    ["Request contains an invalid argument.", "QUOTA_EXCEEDED"],
+    ["Request contains an invalid argument.", "RESOURCE_EXHAUSTED"],
+    ["Request contains an invalid argument.", "PERMISSION_DENIED"],
+  ]) {
+    let posts = 0;
+    await assert.rejects(call({ fetchImpl: async () => {
+      posts++;
+      return Response.json({ error: { status: "INVALID_ARGUMENT", message, details: [{ reason: "INVALID_ARGUMENT" }, { reason }] } }, { status: 400 });
+    } }));
+    assert.equal(posts, 1, `${message} ${reason}`);
+  }
+});
+
+test("field-violation diagnostics log validated request paths without any descriptions", async (t) => {
+  const logs = [];
+  t.mock.method(console, "warn", (line) => logs.push(line));
+  await assert.rejects(call({ fetchImpl: async () => Response.json({ error: {
+    status: "INVALID_ARGUMENT", message: "unclassified provider issue", details: [{ fieldViolations: [
+      { field: "generation_config.response_schema.properties[medications].items", description: "private-patient-description" },
+      { field: "contents[0].parts[1].inlineData.data", description: "private-image-description" },
+      { field: "private-patient-field", description: "private-description" },
+      { field: "contents[private patient]", description: "private-description" },
+      { field: "contents.bad\nunsafe", description: "private-description" },
+    ] }] },
+  }, { status: 400 }) }));
+  assert.ok(logs.some((line) => line.includes("generation_config.response_schema.properties[medications].items")));
+  assert.ok(logs.some((line) => line.includes("contents[0].parts[1].inlineData.data")));
+  assert.ok(logs.every((line) => !line.includes("private-") && !line.includes("private patient") && !line.includes("unsafe")));
+});
+
 test("oversized provider responses and invalid structured medication fields fail closed", async () => {
   await assert.rejects(call({ fetchImpl: async () => new Response("x".repeat(70_000)) }), { status: 502 });
   for (const medicine of [baseMedicine({ durationDays: 200 }), baseMedicine({ times: ["28:00"] }), baseMedicine({ uncertainFields: ["execute"] })]) {

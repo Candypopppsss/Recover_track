@@ -38,12 +38,11 @@ model is unavailable, the server lists Google's currently available Flash/Lite
 models and tries up to two replacements under the same time limit. It excludes Pro,
 image-generation, live and audio models. An explicit `GEMINI_MODEL` override
 is validated and used without an automatic replacement. Key-permission and
-quota failures do not trigger a model switch. The server rejects
-unsupported structured-schema formats with a bounded compatibility retry in
-JSON mode only when Google explicitly identifies that schema incompatibility.
+quota failures do not trigger a model switch. When Google identifies an
+unsupported schema format, or returns its exact generic invalid-argument
+response, the reader makes one compatibility attempt in JSON mode.
 The same strict server validation and source checks apply to either format.
-The server rejects
-unconsented requests before contacting Google. It bounds the request time and
+The server rejects unconsented requests before contacting Google. It bounds the request time and
 response size, validates extracted fields, and leaves uncertain instructions
 empty. A quota or connection error offers a retry; the app does not activate a
 paid provider or silently switch providers. Free availability depends on the

@@ -34,7 +34,7 @@ Managed Atlas connectivity, external delivery, production TLS/MFA and clinical o
 
 ## Current verification — 25 October 2026
 
-The full **112 Node tests**, **20-case browser suite** and **21 Python tests** passed during the handwriting-provider activation work: **153 automated checks** in total. The production build and staged/build secret checks also passed. The provider regressions cover sensitive-variable spelling, safe error diagnostics, bounded model discovery, model exclusions, explicit override behaviour and schema-format compatibility without weakening clinical field validation.
+The full **116 Node tests**, **20-case browser suite** and **21 Python tests** passed during the handwriting-provider activation work: **157 automated checks** in total. The production build and staged/build secret checks also passed. The provider regressions cover sensitive-variable spelling, safe error diagnostics, bounded model discovery, model exclusions, explicit override behaviour and schema-format compatibility without weakening medication field validation.
 
 Live checks at [recovertrack-pink.vercel.app](https://recovertrack-pink.vercel.app/) confirmed HTTP 200 readiness with encrypted PostgreSQL storage, registration, authenticated sessions and actual built-in OCR on a fictional prescription. Extraction created a draft without scheduling medication. Unreviewed confirmation was rejected; reviewed confirmation created two medication courses and eight doses. Reloading restored the saved records, and logout protected them from an anonymous request. No real patient data was used in these checks.
 

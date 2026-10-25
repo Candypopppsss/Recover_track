@@ -229,14 +229,22 @@ async function discoverModel(fetchImpl, apiKey, signal, excluded) {
 async function providerDiagnostic(response, apiKey = "") {
   let reason = "UNKNOWN";
   let category = "unknown";
+  let genericInvalidArgument = false;
   try {
     const diagnostic = JSON.parse(await limitedBody(response));
-    const known = new Set(["API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED", "SERVICE_DISABLED", "BILLING_DISABLED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT", "UNAUTHENTICATED"]);
+    const known = new Set(["API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED", "SERVICE_DISABLED", "BILLING_DISABLED", "BILLING_NOT_ENABLED", "QUOTA_EXCEEDED", "RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT", "UNAUTHENTICATED"]);
     const reasons = [...(Array.isArray(diagnostic.error?.details) ? diagnostic.error.details : []).map(detail => detail?.reason), diagnostic.error?.status];
-    reason = reasons.find(value => known.has(value)) || "UNKNOWN";
+    const knownReasons = reasons.filter(value => known.has(value));
+    reason = knownReasons.find(value => value !== "INVALID_ARGUMENT" && value !== "NOT_FOUND") || knownReasons[0] || "UNKNOWN";
     // Inspect a bounded message only in memory. It must never be logged or
     // included in an exception: providers may echo document or request data.
     const message = typeof diagnostic.error?.message === "string" ? diagnostic.error.message.slice(0, 8192) : "";
+    genericInvalidArgument = response.status === 400 && reason === "INVALID_ARGUMENT" && message === "Request contains an invalid argument.";
+    const fieldPaths = [...new Set((Array.isArray(diagnostic.error?.details) ? diagnostic.error.details : []).slice(0, 10)
+      .flatMap(detail => Array.isArray(detail?.fieldViolations) ? detail.fieldViolations.slice(0, 10) : [])
+      .map(violation => violation?.field)
+      .filter(field => typeof field === "string" && field.length <= 200 && /^(?:generation_config|generationConfig|contents|system_instruction|systemInstruction)(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:\d{1,3}|[A-Za-z_][A-Za-z0-9_]*)\])*$/.test(field)))].slice(0, 8);
+    if (fieldPaths.length) console.warn(`Handwriting validation fields: ${fieldPaths.join(", ")}.`);
     const rejected = /unsupported|not supported|unknown|unrecognized|invalid|not allowed|cannot find|unexpected/i.test(message);
     const protectedFailure = /\b(?:api[\s_-]*key|billing|quota|permission|unauthenticated|authentication|credentials)\b/i.test(message);
     if (rejected && /thinking[_ ]?(?:config|budget)|thinkingConfig|thinkingBudget/i.test(message)) category = "thinking_config_unsupported";
@@ -254,7 +262,7 @@ async function providerDiagnostic(response, apiKey = "") {
       console.warn(`Handwriting configuration hint: ${hint}`);
     }
   } catch { /* Unknown/malformed errors remain private and never trigger retries. */ }
-  return { reason, category };
+  return { reason, category, genericInvalidArgument };
 }
 
 // The caller must enforce explicit per-upload external-processing consent.
@@ -290,6 +298,7 @@ export async function readPrescriptionVision(buffer, {
       const scope = createHash("sha256").update(apiKeyHeader).digest("hex");
       const cached = cache.get(scope);
       let selectedModel = explicitModel || (cached?.expires > Date.now() ? cached.model : DEFAULT_MODEL);
+      let useJsonCompatibility = cached?.expires > Date.now() && cached.model === selectedModel && cached.jsonCompatibility === true;
       const payload = {
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: "user", parts: [
@@ -318,7 +327,7 @@ export async function readPrescriptionVision(buffer, {
         } }),
       });
       };
-      let response = await generate(selectedModel);
+      let response = await generate(selectedModel, useJsonCompatibility);
       if (response.status === 404 && !explicitModel) {
         console.warn(`Handwriting model ${selectedModel} rejected: HTTP 404.`);
         await response.body?.cancel?.().catch(() => {});
@@ -331,6 +340,7 @@ export async function readPrescriptionVision(buffer, {
           if (response.status !== 404) break;
           await response.body?.cancel?.().catch(() => {});
           selectedModel = alternative;
+          useJsonCompatibility = false;
           response = await generate(selectedModel);
           if (response.status === 404) console.warn(`Handwriting model ${selectedModel} rejected: HTTP 404.`);
         }
@@ -344,15 +354,15 @@ export async function readPrescriptionVision(buffer, {
       if (response.status === 400) {
         diagnostic = await providerDiagnostic(response, apiKeyHeader);
         console.warn(`Handwriting model ${selectedModel} rejected: HTTP 400; ${diagnostic.category}.`);
-        if (diagnostic.category === "schema_fields_unsupported" && ["UNKNOWN", "INVALID_ARGUMENT"].includes(diagnostic.reason) && generationAttempts < 4) {
+        if (!useJsonCompatibility && (diagnostic.category === "schema_fields_unsupported" || diagnostic.genericInvalidArgument) && ["UNKNOWN", "INVALID_ARGUMENT"].includes(diagnostic.reason) && generationAttempts < 4) {
           // Some current models accept JSON mode but not the older HTTP schema
           // field. The exact schema stays in the trusted prompt, and the same
           // strict server-side validation and source checks still gate output.
           response = await generate(selectedModel, true);
           diagnostic = null;
-          if (response.ok && !explicitModel) {
+          if (response.ok) {
             if (cache.size >= 64) cache.delete(cache.keys().next().value);
-            cache.set(scope, { model: selectedModel, expires: Date.now() + 10 * 60_000 });
+            cache.set(scope, { model: selectedModel, jsonCompatibility: true, expires: Date.now() + 10 * 60_000 });
           }
         }
       }
