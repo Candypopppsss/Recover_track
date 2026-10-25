@@ -416,6 +416,15 @@ test("oversized provider responses and invalid structured medication fields fail
   }
 });
 
+test("unknown Google validation hints redact the key and long request data in private logs", async (t) => {
+  const logs=[];
+  t.mock.method(console,"warn",message=>logs.push(message));
+  const encodedData="QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=";
+  await assert.rejects(call({fetchImpl:async()=>Response.json({error:{status:"INVALID_ARGUMENT",message:`Invalid value at contents.parts: ${key}; ${encodedData}`}},{status:400})}),{status:502});
+  assert.ok(logs.some(message=>message.startsWith("Handwriting configuration hint: Invalid value at contents.parts:")));
+  assert.ok(logs.every(message=>!message.includes(key)&&!message.includes(encodedData)));
+});
+
 test("vision operation has a bounded timeout even if a provider request does not resolve", async () => {
   const keepingEventLoopAlive = setTimeout(() => {}, 1000);
   try {

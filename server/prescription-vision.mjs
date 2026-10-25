@@ -226,7 +226,7 @@ async function discoverModel(fetchImpl, apiKey, signal, excluded) {
   return [...available].sort((a,b) => modelRank(b) - modelRank(a) || b.localeCompare(a));
 }
 
-async function providerDiagnostic(response) {
+async function providerDiagnostic(response, apiKey = "") {
   let reason = "UNKNOWN";
   let category = "unknown";
   try {
@@ -243,6 +243,16 @@ async function providerDiagnostic(response) {
     else if (!protectedFailure && rejected && /response[_ ]?(?:json[_ ]?)?schema|responseSchema|responseJsonSchema|\bnullable\b|\benum\b/i.test(message)) category = "schema_fields_unsupported";
     else if (rejected && /\bimage\b|inline[_ ]?data|inlineData/i.test(message)) category = "image_not_supported";
     else if (/(?:request|payload|image).*(?:too large|size limit|exceeds)|(?:too large|size limit|exceeds).*(?:request|payload|image)/i.test(message)) category = "request_size";
+    // A bounded configuration hint is useful when Google's error has no known
+    // category. Only standard request-validation messages qualify. Strip the
+    // exact key, encoded key, long tokens/image data and control characters.
+    // This stays in private function logs; public errors remain generic.
+    if (response.status === 400 && category === "unknown" && /^(?:\*\s*)?(?:GenerateContentRequest|Invalid\b|Request\b|Unable\b|Unsupported\b|The\s|Image\s|One\s|Please\s)/i.test(message)) {
+      let hint = message;
+      if (apiKey) hint = hint.replaceAll(apiKey, "[key]").replaceAll(encodeURIComponent(apiKey), "[key]");
+      hint = hint.replace(/[A-Za-z0-9+/_=-]{20,}/g, "[redacted]").replace(/[\r\n\t\x00-\x1f]/g, " ").slice(0, 500);
+      console.warn(`Handwriting configuration hint: ${hint}`);
+    }
   } catch { /* Unknown/malformed errors remain private and never trigger retries. */ }
   return { reason, category };
 }
@@ -332,7 +342,7 @@ export async function readPrescriptionVision(buffer, {
       }
       let diagnostic = null;
       if (response.status === 400) {
-        diagnostic = await providerDiagnostic(response);
+        diagnostic = await providerDiagnostic(response, apiKeyHeader);
         console.warn(`Handwriting model ${selectedModel} rejected: HTTP 400; ${diagnostic.category}.`);
         if (diagnostic.category === "schema_fields_unsupported" && ["UNKNOWN", "INVALID_ARGUMENT"].includes(diagnostic.reason) && generationAttempts < 4) {
           // Some current models accept JSON mode but not the older HTTP schema
@@ -350,7 +360,7 @@ export async function readPrescriptionVision(buffer, {
         // Keep provider response bodies private. Log only a bounded HTTP status
         // and known diagnostic categories so deployments can be repaired without
         // exposing a key, prescription text or Google's raw error message.
-        const { reason, category } = diagnostic || await providerDiagnostic(response);
+        const { reason, category } = diagnostic || await providerDiagnostic(response, apiKeyHeader);
         console.warn(`Handwriting provider rejected model ${selectedModel}: HTTP ${response.status}; ${reason}; ${category}.`);
         if (response.status === 401 || reason === "API_KEY_INVALID" || reason === "UNAUTHENTICATED")
           throw new PrescriptionVisionError(503, "Google rejected the saved handwriting API key. Check the private key setting.");
