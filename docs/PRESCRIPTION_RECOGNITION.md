@@ -1,0 +1,72 @@
+# Prescription recognition
+
+The hosted app fills medication drafts from uploaded images. A caregiver checks
+the extracted details and confirms once to create the dose schedule. The app
+does not fill in an omitted treatment duration or an illegible medicine name.
+
+## Built-in reader
+
+The bundled Tesseract.js reader needs no API key. It compares the original
+image, an enhanced image and a medication-region reading. A blue-ink pass is
+also available when coloured writing is present. Candidate selection favours
+medication fields over a clearly printed clinic header. Recognition and
+preprocessing have a shared 42-second deadline; worker images and text remain
+in memory during recognition.
+
+The parser supports common frequency abbreviations, fractional tablet amounts,
+wrapped instructions, explicit AM/PM times and written course lengths. It keeps
+the source line with each draft. A frequency such as BID does not specify a
+clock time: the review screen offers an optional reminder-time preference that
+the caregiver explicitly chooses. Omitted durations stay blank.
+
+Handwriting remains unreliable with Tesseract. Better preprocessing does not
+establish that a recognized drug name or dose is correct.
+
+## Optional handwriting reader
+
+1. Create a Google AI Studio API key in a project using its free quota. Do not
+   enable billing or upgrade the plan for this application.
+2. Add `GEMINI_API_KEY` to private Vercel Production environment variables and
+   redeploy. Keep this value out of Git and out of frontend `VITE_` variables.
+3. On each upload, explicitly select handwriting recognition and agree to send
+   that image to Google. The built-in reader stays the default.
+
+This uses Gemini 2.5 Flash with a structured response. The server rejects
+unconsented requests before contacting Google. It bounds the request time and
+response size, validates extracted fields, and leaves uncertain instructions
+empty. A quota or connection error offers a retry; the app does not activate a
+paid provider or silently switch providers. Free availability depends on the
+Google account's current limits and terms.
+
+The app does not retain uploaded image files. When the optional reader is
+selected, Google's processing and retention terms apply to its copy. Draft
+text and source lines use the existing encrypted application storage until
+confirmation, when the draft extraction is removed.
+
+## Scheduling checks
+
+PRN/SOS, alternate-day or weekly courses, unequal per-dose patterns and
+ambiguous eye-direction instructions cannot be converted into the app's
+fixed-dose daily schedule. Explicit hourly courses must keep their interval
+across midnight. Frequency and clock-time counts must agree. These checks run
+in the API as well as the review screen.
+
+Each extracted item has a stable candidate identifier so correcting a medicine
+name keeps it linked to its source instructions. Confirmation validates the
+entire prescription before storing medication records or doses.
+
+## Verification
+
+Regression tests cover the parser, real OCR on fictional printed cards, image
+limits and worker timeout, source linkage, review enforcement, daily scheduling,
+provider consent, mocked vision responses and browser upload/review flows.
+The vision integration needs a configured key for an actual provider test;
+mocked tests do not measure handwriting accuracy. No real prescription or
+patient record is committed as a test fixture.
+
+A comparison using the same 20 generated printed cards and bundled Tesseract.js
+improved exact matches across the five medication fields from 82/100 to 87/100;
+complete-card matches improved from 14/20 to 15/20. The two-concurrent-request
+batch took 5.68 seconds before and 14.84 seconds after the change. One test
+image is completely white. These are synthetic printed-card results, not a
+handwriting or clinical validation.

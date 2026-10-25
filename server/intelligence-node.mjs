@@ -1,10 +1,11 @@
 import { createRequire } from "node:module";
-import path from "node:path";
 import { existsSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
-import sharp from "sharp";
-import { createWorker, OEM, PSM } from "tesseract.js";
 import { z } from "zod";
+import { parsePrescription, analyzePrescription } from "./prescription-parser.mjs";
+import { readPrescriptionImage, PrescriptionOcrError } from "./prescription-ocr.mjs";
+import { readPrescriptionVision, visionConfigured, PrescriptionVisionError } from "./prescription-vision.mjs";
+export { parsePrescription };
 import {
   addDays,
   dateInZone,
@@ -20,8 +21,6 @@ const languagePath = require.resolve(
   "@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz",
 );
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-const MAX_IMAGE_PIXELS = 20_000_000;
-const OCR_TIMEOUT_MS = 45_000;
 const MODEL_VERSION = "attention-rules-v1";
 const MIME_TYPES = new Set([
   "image/jpeg",
@@ -195,200 +194,10 @@ export function calculateRisk(input, now = new Date()) {
   };
 }
 
-const STRENGTH =
-  /\b\d+(?:\.\d+)?\s*(?:mcg|μg|ug|mg|g|ml|iu|units?)(?:\s*\/\s*\d*\s*ml)?\b/i;
-const DOSE =
-  /\b\d+(?:\.\d+)?\s*(?:tablets?|tabs?|capsules?|caps?|puffs?|drops?|sachets?|spoonfuls?|tsp)\b/i;
-const DURATION = /\b(?:for\s+|x\s*)?(\d{1,3})\s*(days?|weeks?)\b/i;
-const FREQUENCY =
-  /\b(?:once\s+daily|twice\s+daily|three\s+times\s+(?:daily|a\s+day)|four\s+times\s+(?:daily|a\s+day)|morning|afternoon|evening|at\s+night|night|daily|OD|BD|BID|TID|TDS|QID|every\s+\d+\s+hours?)\b/i;
-const NAME_PREFIX =
-  /^\s*(?:(?:\d+[.)]|[-•*])\s*)?(?:(?:tab(?:let)?|cap(?:sule)?|syrup|inj(?:ection)?)\.?\s+)?/i;
-const NO_NAME =
-  /^(?:patient|doctor|dr|date|address|hospital|clinic|age|name|prescription|rx|take|use|apply|continue|instructions|frequency|duration|morning|afternoon|evening|night|for|after|before|once|twice|three|every)\b/i;
-const stripSeparators = (value) => value.replace(/^[ |,;:-]+|[ |,;:-]+$/g, "");
-
-export function parsePrescription(text) {
-  const candidates = [];
-  const lines = text
-    .split(/\r\n|[\n\r\v\f\x1c-\x1e\u0085\u2028\u2029]/)
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-  const groups = [];
-  for (const line of lines) {
-    const startsMedicine =
-      STRENGTH.test(line) && !NO_NAME.test(line.replace(NAME_PREFIX, ""));
-    const startsNamed =
-      /^(?:MED[- ]?[A-Z]\b|(?:tab(?:let)?|cap(?:sule)?|syrup)\.?\s+\S)/i.test(
-        line,
-      );
-    const continuation =
-      DOSE.test(line) ||
-      DURATION.test(line) ||
-      FREQUENCY.test(line) ||
-      /^(?:after|before|with)\s+(?:food|meals?)/i.test(line);
-    if (groups.length && continuation && !startsMedicine && !startsNamed)
-      groups[groups.length - 1] += ` | ${line}`;
-    else groups.push(line);
-  }
-  for (const line of groups) {
-    if (candidates.length >= 30) break;
-    const strength = STRENGTH.exec(line);
-    if (!strength) continue;
-    const prefix = stripSeparators(line.slice(0, strength.index));
-    const name = stripSeparators(prefix.replace(NAME_PREFIX, ""));
-    if (
-      !name ||
-      name.length > 120 ||
-      NO_NAME.test(name) ||
-      !/[A-Za-z]/.test(name)
-    )
-      continue;
-    const dose = DOSE.exec(line);
-    const duration = DURATION.exec(line);
-    const frequency = FREQUENCY.exec(line);
-    let days = duration
-      ? Number(duration[1]) * (/^week/i.test(duration[2]) ? 7 : 1)
-      : null;
-    if (days !== null && (days < 1 || days > 180)) days = null;
-    const instructions =
-      /\b(?:after|before|with|without)\s+(?:food|meals?|breakfast|lunch|dinner|water)\b[^|;]*/i
-        .exec(line)?.[0]
-        .trim() || "";
-    candidates.push({
-      name,
-      strength: strength[0].trim(),
-      dose: dose?.[0].trim() || "",
-      frequency: frequency?.[0].trim() || "",
-      instructions,
-      times: [
-        ...new Set(line.match(/\b(?:[01]\d|2[0-3]):[0-5]\d\b/g) || []),
-      ].sort(),
-      durationDays: days,
-      reviewRequired: true,
-    });
-  }
-  return candidates;
-}
-
 class IntelligenceError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
-  }
-}
-
-async function prepareImage(data) {
-  const image = sharp(data, {
-    limitInputPixels: MAX_IMAGE_PIXELS,
-    failOn: "error",
-  });
-  try {
-    const metadata = await image.metadata();
-    if ((metadata.pages || 1) > 1)
-      throw new IntelligenceError(
-        415,
-        "Upload a single-page image, not an animated or multipage file",
-      );
-    if (!["jpeg", "png", "webp", "tiff"].includes(metadata.format))
-      throw new IntelligenceError(
-        415,
-        "Upload a JPG, PNG, WebP, or TIFF image",
-      );
-    if (
-      !metadata.width ||
-      !metadata.height ||
-      metadata.width * metadata.height > MAX_IMAGE_PIXELS
-    )
-      throw new IntelligenceError(
-        413,
-        "Image exceeds 20 megapixels; resize it before uploading",
-      );
-    return await image
-      .rotate()
-      .flatten({ background: "#ffffff" })
-      .removeAlpha()
-      .png()
-      .toBuffer();
-  } catch (error) {
-    if (error instanceof IntelligenceError) throw error;
-    if (/pixel limit/i.test(error.message))
-      throw new IntelligenceError(
-        413,
-        "Image exceeds 20 megapixels; resize it before uploading",
-      );
-    throw new IntelligenceError(415, "The file is not a valid supported image");
-  } finally {
-    image.destroy();
-  }
-}
-
-async function recognizeImage(data) {
-  const image = await prepareImage(data);
-  let worker;
-  let timer;
-  const pendingWorker = createWorker("eng", OEM.LSTM_ONLY, {
-    workerPath,
-    langPath: path.dirname(languagePath),
-    gzip: true,
-    cacheMethod: "none",
-    errorHandler: () => {},
-  });
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new IntelligenceError(
-            504,
-            "OCR timed out; try a smaller, clearer photo or enter details manually",
-          ),
-        ),
-      OCR_TIMEOUT_MS,
-    );
-    timer.unref();
-  });
-  try {
-    const recognition = (async () => {
-      worker = await pendingWorker;
-      await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
-      const { data: result } = await worker.recognize(
-        image,
-        {},
-        { text: true, tsv: true },
-      );
-      const confidences = (result.tsv || "")
-        .split("\n")
-        .slice(1)
-        .flatMap((line) => {
-          const columns = line.split("\t");
-          const confidence = Number(columns[10]);
-          return columns[11]?.trim() &&
-            Number.isFinite(confidence) &&
-            confidence >= 0
-            ? [confidence]
-            : [];
-        });
-      return {
-        text: (result.text || "").slice(0, 50_000),
-        confidence: confidences.length
-          ? roundEven(
-              confidences.reduce((sum, value) => sum + value, 0) /
-                confidences.length /
-                100,
-              3,
-            )
-          : null,
-      };
-    })();
-    return await Promise.race([recognition, timeout]);
-  } finally {
-    clearTimeout(timer);
-    if (worker) await worker.terminate();
-    else
-      pendingWorker.then(
-        (created) => created.terminate(),
-        () => {},
-      );
   }
 }
 
@@ -424,7 +233,15 @@ export function createIntelligenceRequest({
       if (request.method === "POST" && route === "/risk")
         return Response.json(calculateRisk(await request.json(), now()));
       if (request.method === "POST" && route === "/ocr") {
-        const file = (await request.formData()).get("file");
+        const form = await request.formData();
+        const file = form.get("file");
+        const reader = form.get("reader") || "builtin";
+        if (!["builtin", "vision"].includes(reader))
+          throw new IntelligenceError(400, "Choose a supported prescription reader");
+        if (reader === "vision" && form.get("externalProcessingConsent") !== "true")
+          throw new IntelligenceError(400, "Agree to image processing by Google before using handwriting recognition");
+        if (reader === "vision" && !visionConfigured())
+          throw new IntelligenceError(503, "Handwriting recognition is not connected. Use the built-in reader or contact the project owner.");
         if (!file || typeof file.arrayBuffer !== "function")
           throw new IntelligenceError(422, "Choose a prescription image");
         if (!MIME_TYPES.has(file.type))
@@ -436,22 +253,30 @@ export function createIntelligenceRequest({
           throw new IntelligenceError(400, "The uploaded file is empty");
         if (file.size > MAX_UPLOAD_BYTES)
           throw new IntelligenceError(413, "Image must be 4 MB or smaller");
-        const { text, confidence } = await recognizeImage(
-          Buffer.from(await file.arrayBuffer()),
-        );
+        const image = Buffer.from(await file.arrayBuffer());
+        const result = reader === "vision"
+          ? await readPrescriptionVision(image, { mimeType: file.type })
+          : await readPrescriptionImage(image);
+        const text = result.text || "";
+        const confidence = result.confidence ?? result.confidenceScore ?? null;
+        const medications = result.medications || analyzePrescription(text);
         return Response.json({
           text,
-          engine: "tesseract.js",
+          engine: result.engine,
           confidenceScore: confidence,
-          confidenceMeaning:
-            confidence === null
-              ? null
-              : "Mean OCR word confidence; not medication-field accuracy",
+          confidenceMeaning: confidence === null ? null
+            : "Mean OCR word confidence; not medication-field accuracy",
           criticalityFlag: true,
-          warning: text.trim()
-            ? "Draft only. Review every medication, strength, dose, exact time, and duration against the original prescription before confirming. OCR confidence is not clinical accuracy."
-            : "No readable text was found. Retake a clearer photo or enter the medication details manually.",
-          medications: parsePrescription(text),
+          imageQuality: result.imageQuality,
+          extraction: {
+            status: medications.length ? "review_required" : "unreadable",
+            medicationCount: medications.length,
+            handwritingAvailable: visionConfigured(),
+          },
+          warning: medications.length
+            ? "Check the extracted names, doses and course details against the image before confirming. Missing instructions have been left blank."
+            : "No medication instructions could be read reliably. Try a closer photo with even lighting, or use handwriting recognition when connected.",
+          medications,
         });
       }
       return Response.json(
@@ -473,7 +298,7 @@ export function createIntelligenceRequest({
           { detail: "Invalid intelligence request" },
           { status: 400 },
         );
-      if (error instanceof IntelligenceError)
+      if (error instanceof IntelligenceError || error instanceof PrescriptionOcrError || error instanceof PrescriptionVisionError)
         return Response.json(
           { detail: error.message },
           { status: error.status },

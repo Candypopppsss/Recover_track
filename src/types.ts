@@ -23,6 +23,7 @@ export interface Medication {
   strength: string;
   dose: string;
   instructions: string;
+  frequency?: string;
   times: string[];
   startDate: string;
   durationDays: number;

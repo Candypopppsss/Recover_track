@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import sharp from "sharp";
+import { visionConfigured, readPrescriptionVision, PrescriptionVisionError } from "../server/prescription-vision.mjs";
+
+const bytes = await readFile(new URL("./fixtures/prescription-test.png", import.meta.url));
+const key = "fictional-test-only";
+const baseMedicine = (overrides = {}) => ({
+  name: "MED-A", strength: "10 mg", dose: "1 tab", frequency: "BID", instructions: "after food",
+  times: ["08:00", "20:00"], durationDays: 5,
+  sourceText: "MED-A 10 mg 1 tab BID at 8 AM and 8 PM for 5 days after food",
+  uncertainFields: [], ...overrides,
+});
+function mockReader(medicine = baseMedicine(), inspect = () => {}) {
+  const text = medicine.sourceText;
+  return async (url, options) => {
+    inspect(url, options);
+    return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify({ text, medications: [medicine] }) }] } }] });
+  };
+}
+const call = (options = {}) => readPrescriptionVision(bytes, { apiKey: key, mimeType: "image/png", ...options });
+
+test("vision reader does not contact any service without an explicitly configured key", async () => {
+  assert.equal(visionConfigured({}), false);
+  assert.equal(visionConfigured({ GEMINI_API_KEY: " " }), false);
+  assert.equal(visionConfigured({ GEMINI_API_KEY: key }), true);
+  await assert.rejects(call({ apiKey: "", fetchImpl: () => assert.fail("network must not be called") }), { status: 503 });
+});
+
+test("vision request pins HTTPS model, keeps key out of URL, and treats image text as untrusted data", async () => {
+  const result = await call({ fetchImpl: mockReader(baseMedicine(), (url, options) => {
+    assert.equal(url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+    assert.ok(!url.includes(key));
+    assert.equal(options.headers["x-goog-api-key"], key);
+    const body = JSON.parse(options.body);
+    assert.match(body.systemInstruction.parts[0].text, /untrusted document data/);
+    assert.match(body.systemInstruction.parts[0].text, /Never infer a usual dose or course length/);
+    assert.equal(body.generationConfig.responseMimeType, "application/json");
+    assert.equal(body.contents[0].parts[1].inlineData.data, bytes.toString("base64"));
+    assert.equal(body.contents[0].parts[1].inlineData.mimeType, "image/png");
+  }) });
+  assert.equal(result.engine, "gemini-2.5-flash");
+  assert.equal(result.confidenceScore, null);
+  assert.equal(result.medications[0].reviewRequired, true);
+  assert.equal(result.medications[0].name, "MED-A");
+  assert.deepEqual(result.medications[0].times, ["08:00", "20:00"]);
+  assert.equal(result.medications[0].durationDays, 5);
+});
+
+test("missing clock time and course duration stay absent rather than using typical values", async () => {
+  const medicine = baseMedicine({ sourceText: "MED-A 10 mg 1 tab BID", instructions: null, times: [], durationDays: null });
+  const result = await call({ fetchImpl: mockReader(medicine) });
+  assert.deepEqual(result.medications[0].times, []);
+  assert.equal(result.medications[0].durationDays, null);
+  assert.ok(result.medications[0].uncertainFields.includes("times"));
+  assert.ok(result.medications[0].uncertainFields.includes("durationDays"));
+});
+
+test("values unsupported by the copied source and explicitly uncertain fields are blanked", async () => {
+  const medicine = baseMedicine({ name: "FAMILIAR-BRAND", strength: "100 mg", dose: "2 tabs", times: ["09:00"], durationDays: 30, uncertainFields: ["frequency"] });
+  const result = await call({ fetchImpl: mockReader(medicine) });
+  const med = result.medications[0];
+  assert.equal(med.name, ""); assert.equal(med.strength, ""); assert.equal(med.dose, "");
+  assert.equal(med.frequency, ""); assert.deepEqual(med.times, []); assert.equal(med.durationDays, null);
+});
+
+test("as-needed, alternate-day and OD eye directions never become a fixed daily schedule", async () => {
+  for (const frequency of ["PRN", "SOS", "QOD", "OD eye drops"]) {
+    const sourceText = `MED-A 10 mg 1 tab ${frequency} at 8 AM for 5 days`;
+    const medicine = baseMedicine({ sourceText, frequency, instructions: null, times: ["08:00"] });
+    const result = await call({ fetchImpl: mockReader(medicine) });
+    assert.deepEqual(result.medications[0].times, [], frequency);
+  }
+});
+
+test("explicit weeks can be normalized but medication strength cannot be used as duration", async () => {
+  const medicine = baseMedicine({ sourceText: "MED-A 10 mg 1 tab BID for 2 weeks", durationDays: 14, times: [], instructions: null });
+  const result = await call({ fetchImpl: mockReader(medicine) });
+  assert.equal(result.medications[0].durationDays, 14);
+});
+
+test("numeric evidence preserves differences between fractions, ranges and decimals", async () => {
+  for (const sourceDose of ["1-2 tablet", "1.2 tablet"]) {
+    const medicine = baseMedicine({ sourceText: `MED-A 10 mg ${sourceDose} BID for 5 days`, dose: "1/2 tablet", times: [], instructions: null });
+    const result = await call({ fetchImpl: mockReader(medicine) });
+    assert.equal(result.medications[0].dose, "", sourceDose);
+  }
+  for (const sourceDuration of ["1/2 day", "1.2 day", "1-2 days"]) {
+    const medicine = baseMedicine({ sourceText: `MED-A 10 mg 1 tab BID for ${sourceDuration}`, durationDays: 2, times: [], instructions: null });
+    const result = await call({ fetchImpl: mockReader(medicine) });
+    assert.equal(result.medications[0].durationDays, null, sourceDuration);
+  }
+});
+
+test("provider errors and invalid responses never expose provider body or exception details", async () => {
+  const sensitive = "provider-private-debug-value";
+  for (const fetchImpl of [
+    async () => new Response(sensitive, { status: 401 }),
+    async () => { throw new Error(sensitive); },
+    async () => new Response(sensitive),
+    async () => Response.json({ candidates: [{ finishReason: "MAX_TOKENS" }] }),
+  ]) {
+    await assert.rejects(call({ fetchImpl }), (error) => {
+      assert.ok(error instanceof PrescriptionVisionError);
+      assert.ok(!error.message.includes(sensitive));
+      assert.ok(!error.message.includes(key));
+      return true;
+    });
+  }
+  await assert.rejects(call({ fetchImpl: async () => new Response("", { status: 429 }) }), { status: 503 });
+});
+
+test("oversized provider responses and invalid structured medication fields fail closed", async () => {
+  await assert.rejects(call({ fetchImpl: async () => new Response("x".repeat(70_000)) }), { status: 502 });
+  for (const medicine of [baseMedicine({ durationDays: 200 }), baseMedicine({ times: ["28:00"] }), baseMedicine({ uncertainFields: ["execute"] })]) {
+    await assert.rejects(call({ fetchImpl: mockReader(medicine) }), { status: 502 });
+  }
+});
+
+test("vision operation has a bounded timeout even if a provider request does not resolve", async () => {
+  const keepingEventLoopAlive = setTimeout(() => {}, 1000);
+  try {
+    await assert.rejects(call({ timeoutMs: 10, fetchImpl: async () => new Promise(() => {}) }), { status: 504 });
+  } finally { clearTimeout(keepingEventLoopAlive); }
+});
+
+test("unsupported files are rejected before any provider call", async () => {
+  await assert.rejects(call({ mimeType: "image/tiff", fetchImpl: () => assert.fail("network must not be called") }), { status: 415 });
+  await assert.rejects(readPrescriptionVision(Buffer.alloc(4*1024*1024+1), { apiKey: key, mimeType: "image/png", fetchImpl: () => assert.fail("network must not be called") }), { status: 413 });
+  await assert.rejects(readPrescriptionVision(Buffer.from("not an image"), { apiKey: key, mimeType: "image/png", fetchImpl: () => assert.fail("network must not be called") }), { status: 415 });
+  const oversized = await sharp({ create: { width: 5000, height: 5000, channels: 3, background: "white" } }).png().toBuffer();
+  await assert.rejects(readPrescriptionVision(oversized, { apiKey: key, mimeType: "image/png", fetchImpl: () => assert.fail("network must not be called") }), { status: 413 });
+  const frames = Buffer.alloc(20 * 40 * 3, 255);
+  frames.fill(0, 20 * 20 * 3);
+  const animated = await sharp(frames, { raw: { width: 20, height: 40, channels: 3, pageHeight: 20 } }).webp({ loop: 0 }).toBuffer();
+  await assert.rejects(readPrescriptionVision(animated, { apiKey: key, mimeType: "image/webp", fetchImpl: () => assert.fail("network must not be called") }), { status: 415 });
+});

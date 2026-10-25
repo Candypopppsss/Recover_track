@@ -14,6 +14,9 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { z } from "zod";
 import { createStore } from "./store.mjs";
+import { createIntelligenceRequest } from "./intelligence-node.mjs";
+import { visionConfigured } from "./prescription-vision.mjs";
+import { getDailyScheduleWarnings } from "./prescription-parser.mjs";
 import {
   newId,
   isoNow,
@@ -46,10 +49,12 @@ const timesSchema = z
   .max(6)
   .refine((a) => new Set(a).size === a.length, "Dose times must be different.");
 const medSchema = z.object({
+  candidateId: z.string().uuid().optional(),
   name: str(),
   strength: str(80),
   dose: str(80),
   instructions: z.string().trim().max(500).default(""),
+  frequency: z.string().trim().max(120).default(""),
   times: timesSchema,
   startDate: dateSchema,
   durationDays: z.number().int().min(1).max(90),
@@ -806,13 +811,15 @@ export async function createApp(options = {}) {
     prescriptionId,
   ) {
     const fields = medSchema.parse(body);
+    const scheduleWarnings = getDailyScheduleWarnings(fields);
+    if (scheduleWarnings.length) fail(400, scheduleWarnings.join(" "));
     const today = dateInZone(new Date(), patient.timeZone);
     if (
       fields.startDate < addDays(today, -90) ||
       fields.startDate > addDays(today, 90)
     )
       fail(400, "Medication start dates must be within 90 days of today.");
-    const { reviewed, ...editable } = fields;
+    const { reviewed, candidateId, ...editable } = fields;
     const med = {
       ...editable,
       id: newId(),
@@ -875,6 +882,7 @@ export async function createApp(options = {}) {
           strength: str(80).optional(),
           dose: str(80).optional(),
           instructions: z.string().trim().max(500).optional(),
+          frequency: z.string().trim().max(120).optional(),
           times: timesSchema.optional(),
           startDate: dateSchema.optional(),
           durationDays: z.number().int().min(1).max(90).optional(),
@@ -894,6 +902,8 @@ export async function createApp(options = {}) {
       const { reviewed, ...data } = changes;
       const updated = { ...original, ...data, updatedAt: isoNow() };
       medSchema.parse({ ...updated, reviewed: true });
+      const scheduleWarnings = getDailyScheduleWarnings(updated);
+      if (scheduleWarnings.length) fail(400, scheduleWarnings.join(" "));
       const patient = await store.get("patient", req.user.householdId);
       const nextDoses =
         updated.status === "active"
@@ -1180,12 +1190,26 @@ export async function createApp(options = {}) {
       .attachment("recovertrack-dose-history.csv")
       .send("\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\r\n"));
   });
+  app.get("/api/prescriptions/capabilities", caregiver, (_req, res) => {
+    res.json({
+      handwritingAvailable: visionConfigured(),
+      handwritingProvider: visionConfigured() ? "Google Gemini" : null,
+      builtin: "Tesseract.js",
+    });
+  });
   app.post(
     "/api/prescriptions/upload",
     caregiver,
     upload.single("file"),
     async (req, res) => {
       if (!req.file) fail(400, "Choose a prescription image to read.");
+      const reader = req.body.reader || "builtin";
+      if (!["builtin", "vision"].includes(reader))
+        fail(400, "Choose a supported prescription reader.");
+      if (reader === "vision" && req.body.externalProcessingConsent !== "true")
+        fail(400, "Agree to image processing by Google before using handwriting recognition.");
+      if (reader === "vision" && !visionConfigured())
+        fail(503, "Handwriting recognition is not connected. The built-in reader remains available.");
       const bytes = req.file.buffer;
       const png = bytes
         .subarray(0, 8)
@@ -1200,6 +1224,8 @@ export async function createApp(options = {}) {
           "Upload a PNG, JPEG or WebP image. PDFs must be converted to a clear image first.",
         );
       const form = new FormData();
+      form.append("reader", reader);
+      if (reader === "vision") form.append("externalProcessingConsent", "true");
       form.append(
         "file",
         new Blob([bytes], {
@@ -1209,7 +1235,10 @@ export async function createApp(options = {}) {
       );
       let output;
       try {
-        const result = await intelligenceRequest(`${serviceUrl}/ocr`, {
+        // Vision is handled in-process on both local and hosted runtimes. The
+        // built-in service can still be injected for Docker and integration tests.
+        const read = reader === "vision" ? createIntelligenceRequest() : intelligenceRequest;
+        const result = await read(`${serviceUrl}/ocr`, {
           method: "POST",
           headers: {
             "x-internal-token": process.env.INTERNAL_SERVICE_TOKEN || "",
@@ -1238,24 +1267,47 @@ export async function createApp(options = {}) {
         Array.isArray(output.medications) ? output.medications : []
       )
         .slice(0, 15)
-        .map((m, i) => ({
-          name: String(m.name || ""),
-          strength: String(m.strength || ""),
-          dose: String(m.dose || ""),
-          frequency: String(m.frequency || ""),
+        .map((m, i) => {
+          const frequency = String(m.frequency || "").slice(0, 120);
+          const instructions = String(m.instructions || "").slice(0, 500);
+          const times = Array.isArray(m.times)
+            ? [...new Set(m.times.filter(t => typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].slice(0, 6).sort()
+            : [];
+          const scheduleWarnings = getDailyScheduleWarnings({
+            frequency,
+            dose: String(m.dose || ""),
+            instructions: `${instructions} ${String(m.sourceText || "")}`,
+            times: [],
+          });
+          return {
+          candidateId: newId(),
+          name: String(m.name || "").slice(0, 120),
+          strength: String(m.strength || "").slice(0, 80),
+          dose: String(m.dose || "").slice(0, 80),
+          frequency,
           reviewRequired: true,
-          instructions: String(m.instructions || ""),
-          times: m.times || [],
+          instructions,
+          times,
           startDate: dateInZone(new Date(), patient.timeZone),
-          durationDays: m.durationDays || 0,
+          durationDays: Number.isInteger(m.durationDays) && m.durationDays >= 1 && m.durationDays <= 90 ? m.durationDays : 0,
           color: colors[i % colors.length],
-        }));
+          sourceText: String(m.sourceText || "").slice(0, 3000),
+          missingFields: [
+            ...["name", "strength", "dose"].filter(key => !String(m[key] || "").trim()),
+            ...(!times.length ? ["times"] : []),
+            ...(!(Number.isInteger(m.durationDays) && m.durationDays >= 1 && m.durationDays <= 90) ? ["durationDays"] : []),
+          ],
+          scheduleWarnings,
+          scheduleSupported: scheduleWarnings.length === 0,
+        }; });
       const draft = {
         id: newId(),
         householdId: req.user.householdId,
         filename: path.basename(req.file.originalname).slice(0, 150),
         text: String(output.text || "").slice(0, 30_000),
         engine: output.engine || "unknown",
+        imageQuality: output.imageQuality,
+        extraction: output.extraction,
         warning:
           output.warning ||
           "Review every field against the original prescription before confirming.",
@@ -1290,9 +1342,21 @@ export async function createApp(options = {}) {
         .parse(req.body);
       // Validate the entire prescription before saving any medication.
       const patient = await store.get("patient", req.user.householdId);
-      const prepared = medications.map((med) =>
-        prepareMedication(req.user, med, patient, "ocr", draft.id),
-      );
+      const prepared = medications.map((med) => {
+        const source = med.candidateId
+          ? draft.medications?.find(m => m.candidateId === med.candidateId)
+          : draft.medications?.find(m => m.name.trim().toLowerCase() === med.name.trim().toLowerCase());
+        if (med.candidateId && !source)
+          fail(400, "This extracted medication no longer belongs to the prescription. Read the image again.");
+        if (!source && draft.medications?.some(m => m.scheduleSupported === false))
+          fail(400, "Keep the extracted medication linked to its prescription before confirming a daily schedule.");
+        if (source?.scheduleSupported === false)
+          fail(400, (source.scheduleWarnings || ["This prescription needs a different scheduling plan."]).join(" "));
+        return prepareMedication(req.user, {
+          ...med,
+          frequency: med.frequency || source?.frequency || "",
+        }, patient, "ocr", draft.id);
+      });
       const created = [];
       for (const medication of prepared)
         created.push(await persistMedication(req.user, medication));
