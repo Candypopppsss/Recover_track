@@ -23,7 +23,9 @@ const medicationSchema = z.object({
 const resultSchema = z.object({
   text: z.string().max(50_000),
   medications: z.array(medicationSchema).max(30),
-}).strict();
+// JSON-mode models can add wrapper metadata. It cannot override either field;
+// discard it while keeping each medication and its source evidence strict.
+}).strip();
 
 const RESPONSE_SCHEMA = {
   type: "OBJECT",

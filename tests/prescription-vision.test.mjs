@@ -80,6 +80,25 @@ test("missing clock time and course duration stay absent rather than using typic
   assert.ok(result.medications[0].uncertainFields.includes("durationDays"));
 });
 
+test("unused response-wrapper fields cannot override validated medication data or required review", async () => {
+  const medicine=baseMedicine({uncertainFields:["dose"]});
+  const result=await call({fetchImpl:async()=>Response.json({candidates:[{finishReason:"STOP",content:{parts:[{text:JSON.stringify({
+    text:medicine.sourceText,medications:[medicine],confidence:0.99,reviewRequired:false,
+    medicationOverride:{name:"IGNORE-ME",dose:"99 tablets"},
+  })}]}}]})});
+  assert.equal(result.medications[0].name,"MED-A");
+  assert.equal(result.medications[0].dose,"");
+  assert.equal(result.medications[0].reviewRequired,true);
+  assert.equal(result.confidenceScore,null);
+  assert.equal("medicationOverride" in result,false);
+});
+
+test("extra wrapper metadata never relaxes clinical field types or medication source checks", async () => {
+  await assert.rejects(call({fetchImpl:async()=>Response.json({candidates:[{finishReason:"STOP",content:{parts:[{text:JSON.stringify({
+    text:baseMedicine().sourceText,medications:[baseMedicine({durationDays:200})],extraMetadata:true,
+  })}]}}]})}),{status:502});
+});
+
 test("values unsupported by the copied source and explicitly uncertain fields are blanked", async () => {
   const medicine = baseMedicine({ name: "FAMILIAR-BRAND", strength: "100 mg", dose: "2 tabs", times: ["09:00"], durationDays: 30, uncertainFields: ["frequency"] });
   const result = await call({ fetchImpl: mockReader(medicine) });
