@@ -28,6 +28,29 @@ test("vision reader does not contact any service without an explicitly configure
   await assert.rejects(call({ apiKey: "", fetchImpl: () => assert.fail("network must not be called") }), { status: 503 });
 });
 
+test("saved sensitive-variable spelling works without copying the key and canonical spelling takes precedence", async () => {
+  assert.equal(visionConfigured({ Gemini_API_Key: key }), true);
+  assert.equal(visionConfigured({ Gemini_API_Key: " " }), false);
+  assert.equal(visionConfigured({ GEMINI_API_KEY: " ", Gemini_API_Key: key }), true);
+  const saved = { GEMINI_API_KEY: process.env.GEMINI_API_KEY, Gemini_API_Key: process.env.Gemini_API_Key };
+  try {
+    delete process.env.GEMINI_API_KEY;
+    process.env.Gemini_API_Key = key;
+    await readPrescriptionVision(bytes, { mimeType: "image/png", fetchImpl: mockReader(baseMedicine(), (_url, options) => {
+      assert.equal(options.headers["x-goog-api-key"], key);
+    }) });
+    process.env.GEMINI_API_KEY = "canonical-test";
+    await readPrescriptionVision(bytes, { mimeType: "image/png", fetchImpl: mockReader(baseMedicine(), (_url, options) => {
+      assert.equal(options.headers["x-goog-api-key"], "canonical-test");
+    }) });
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("vision request pins HTTPS model, keeps key out of URL, and treats image text as untrusted data", async () => {
   const result = await call({ fetchImpl: mockReader(baseMedicine(), (url, options) => {
     assert.equal(url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");

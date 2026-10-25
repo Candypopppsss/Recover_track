@@ -44,15 +44,30 @@ A page loading successfully only confirms the frontend was served. A generic ini
 - For a Neon connection timeout, check that its compute endpoint is available and the integration is connected to **Production**. Verify privately that the current deployment uses the integration's connection variable. A stale manually entered `DATABASE_URL` takes precedence over `POSTGRES_URL`; keep the database, records and encryption key while correcting its connection settings.
 - Use the deployed `/api/health` response and Vercel function logs to check initialization. A logged-out `/api/state` returning 401 is expected once health succeeds.
 
-The frontend is deployed at [recovertrack-pink.vercel.app](https://recovertrack-pink.vercel.app/). The latest live API check returns `database_unreachable` after approximately eight seconds. The key and database URL now pass initial validation; the owner confirms Neon is connected, but a working production database connection has not been verified. Private provider settings and logs are unavailable from this workspace. Verify actual health and data persistence before sharing the app as ready.
+The production app is deployed at [recovertrack-pink.vercel.app](https://recovertrack-pink.vercel.app/). Its database is connected through Neon Free (`free_v3`) in `iad1`, with `DATABASE_URL` supplied privately to Production. The existing encryption-key setting was preserved. After redeployment, `/api/health` returned HTTP 200 with `status: "ok"`, `database: "postgresql-encrypted"` and `ocr: "tesseract.js"`.
+
+The earlier connection failure came from a deployment with MongoDB variables and no Neon connection variable. Creating and connecting the Free Neon resource, then redeploying with its variables, resolved initialization. The new store initially began empty. New users create a RecoverTrack account through `/register`, then sign in through `/signin`. Existing MongoDB settings and records were retained; no migration or deletion was performed.
+
+### Handwriting recognition
+
+The built-in reader needs no provider key. Optional handwriting recognition uses
+the private `GEMINI_API_KEY` Production variable and requires explicit consent
+on each upload before sending an image to Google. The existing sensitive
+variable spelling `Gemini_API_Key` is also accepted; Vercel does not allow
+renaming a saved Sensitive variable. The canonical uppercase name takes
+precedence when both are present. Redeploy after saving either setting.
+
+See [prescription recognition](PRESCRIPTION_RECOGNITION.md) for extraction,
+review, provider quotas and scheduling limits. A configured key alone does not
+establish provider connectivity or recognition accuracy.
 
 ### Runtime limits
 
 - Uploads are limited to 4 MB, leaving room for multipart overhead under the function request limit. Resize larger photos or enter medication details manually.
-- OCR uses Tesseract.js/WASM with bundled English data. No external OCR provider, model download or Python host is needed. Cold starts and OCR must fit within the 60-second function duration.
+- Built-in OCR uses Tesseract.js/WASM with bundled English data and needs no external provider, model download or Python host. Optional handwriting recognition uses Google only after explicit upload consent. Cold starts and OCR must fit within the 60-second function duration.
 - PostgreSQL stores accounts, sessions, drafts, schedules and records. Database-backed coordination protects mutations across function instances. Keep within the provider's storage, compute and connection quotas.
 - Reminders are request-driven. An open app polls for updates; no reminders run when there are no requests, and no background notification is delivered to a closed app.
-- Vercel Hobby is intended for personal, non-commercial use and has function, transfer and build quotas. Neon Free has compute, storage and connection limits. Eligibility has not been checked for the current accounts. Neither tier guarantees uninterrupted operation or permanent free hosting, and this setup does not authorize an upgrade, payment or trial.
+- Vercel Hobby is intended for personal, non-commercial use and has function, transfer and build quotas. Neon Free has compute, storage and connection limits. The current project was deployed with these Free/Hobby plans. Neither tier guarantees uninterrupted operation or permanent free hosting, and this setup does not authorize an upgrade, payment or trial.
 
 ## Local and Docker deployments
 
@@ -95,6 +110,7 @@ If a separate HTTPS API already exists, `npm run configure:vercel` can generate 
 | `MONGODB_URI`                           | Existing MongoDB alternative when no PostgreSQL connection is configured. Required by the retained Render profile.  |
 | `MONGODB_DATABASE`                      | Database name; default `recovertrack`.                                                                              |
 | `DATA_ENCRYPTION_KEY`                   | Required stable key for hosted records; optional locally if a key file is used.                                     |
+| `GEMINI_API_KEY` / `Gemini_API_Key`     | Optional private Google handwriting-reader key. Uppercase takes precedence. Never expose it through `VITE_`.        |
 | `COOKIE_SECURE` / `TRUST_PROXY`         | Enabled by the Vercel/Render entrypoints; configure explicitly behind other trusted HTTPS proxies.                  |
 | `ALLOWED_ORIGINS`                       | Accepted browser origins for mutations; needed for a separate frontend/backend deployment.                          |
 | `PORT` / `API_PORT`, `API_HOST`         | Long-running API port/interface; defaults 3001 and `0.0.0.0`.                                                       |

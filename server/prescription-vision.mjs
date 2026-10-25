@@ -65,8 +65,17 @@ export class PrescriptionVisionError extends Error {
   }
 }
 
+function configuredKey(env = process.env) {
+  // Vercel does not allow renaming a saved Sensitive variable. Accept the
+  // existing project spelling without retrieving or duplicating its value.
+  for (const name of ["GEMINI_API_KEY", "Gemini_API_Key"]) {
+    if (typeof env?.[name] === "string" && env[name].trim()) return env[name].trim();
+  }
+  return "";
+}
+
 export function visionConfigured(env = process.env) {
-  return typeof env?.GEMINI_API_KEY === "string" && env.GEMINI_API_KEY.trim().length > 0;
+  return !!configuredKey(env);
 }
 
 function normalized(text) {
@@ -182,7 +191,7 @@ async function validateImage(buffer, mimeType) {
 // key is supplied. Billing and free-tier quotas belong to the provider account.
 export async function readPrescriptionVision(buffer, {
   mimeType,
-  apiKey = process.env.GEMINI_API_KEY,
+  apiKey = configuredKey(),
   fetchImpl = fetch,
   timeoutMs = 35_000,
 } = {}) {

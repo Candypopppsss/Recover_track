@@ -2,6 +2,8 @@
 
 Post-surgery medication schedules, dose records and daily pain/mobility check-ins for patients and caregivers. Clinicians can review a shared household record and manage follow-ups.
 
+[Open RecoverTrack](https://recovertrack-pink.vercel.app/) · [Create an account](https://recovertrack-pink.vercel.app/register) · [Sign in](https://recovertrack-pink.vercel.app/signin)
+
 ## Website and workspace
 
 The public homepage at `/` explains the project and can be read without signing in or connecting to the API. **Sign in** opens `/signin`; account creation and fictional demo sessions have separate `/register` and `/demo` pages. The authenticated workspace opens at `/dashboard`. A protected link returns to its requested workspace page after sign-in. Older `/#access` links open the homepage from the top.
@@ -19,7 +21,7 @@ Use **Neon PostgreSQL** through the Vercel project integration:
 
 Tables and indexes are created automatically on first connection. No manual SQL or MongoDB IP allowlist is needed for this flow. The API requires a hosted database and refuses temporary local storage. Vercel enables secure cookies; OCR and scoring run in Node without a separate Python host.
 
-Vercel Hobby and Neon Free can support a personal demo within their quotas. Choose Free explicitly; the repository does not create a paid plan or trial. Current account eligibility and a live Neon connection have not been verified. See [deployment instructions](docs/DEPLOYMENT.md) for setup, troubleshooting and limits.
+The production project uses Vercel Hobby and Neon Free, with the database connected to Production through the Vercel integration. API health confirms PostgreSQL and bundled OCR are available. These plans support a personal demo within their quotas; the setup does not authorize paid upgrades or trials. See [deployment instructions](docs/DEPLOYMENT.md) for setup, troubleshooting and limits.
 
 ## Local development
 
@@ -32,11 +34,11 @@ npm run dev
 
 The supervisor starts Vite on port 5173, Express on 3001 and FastAPI on 8001. Ctrl+C stops all three. For a local production build, run `npm run build` followed by `npm start`.
 
-Open `/register` for an empty household, or `/demo` to choose a role and use fictional records. Each demo session is separate. Household invitations use private codes, not email. Existing accounts sign in at `/signin`.
+Open `/register` for an empty household, or `/demo` to choose a role and use fictional records. Create a RecoverTrack account on your first visit to the new database, then use `/signin` on later visits. Each demo session is separate. Household invitations use private codes, not email.
 
 ## Features
 
-- Prescription image OCR, field correction and required review before scheduling.
+- Prescription image OCR, optional handwriting recognition, and required review before scheduling. See the [recognition setup and limits](docs/PRESCRIPTION_RECOGNITION.md).
 - Medication courses with explicit dates, times and patient timezone.
 - Dose check-ins, corrections, missed-dose alerts and CSV export.
 - Daily pain/mobility reports, adherence charts and an experimental attention score.

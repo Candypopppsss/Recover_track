@@ -28,6 +28,8 @@ establish that a recognized drug name or dose is correct.
    enable billing or upgrade the plan for this application.
 2. Add `GEMINI_API_KEY` to private Vercel Production environment variables and
    redeploy. Keep this value out of Git and out of frontend `VITE_` variables.
+   The existing sensitive-variable spelling `Gemini_API_Key` is also accepted;
+   `GEMINI_API_KEY` takes precedence when both are present.
 3. On each upload, explicitly select handwriting recognition and agree to send
    that image to Google. The built-in reader stays the default.
 
