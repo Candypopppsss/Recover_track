@@ -35,7 +35,7 @@ establish that a recognized drug name or dose is correct.
 
 This uses a Gemini Flash model with a structured response. If the default
 model is unavailable, the server lists Google's currently available Flash/Lite
-models and retries once under the same time limit. It excludes Pro,
+models and tries up to two replacements under the same time limit. It excludes Pro,
 image-generation, live and audio models. An explicit `GEMINI_MODEL` override
 is validated and used without an automatic replacement. Key-permission and
 quota failures do not trigger a model switch. The server rejects

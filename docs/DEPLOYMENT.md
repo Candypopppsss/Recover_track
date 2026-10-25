@@ -59,7 +59,7 @@ precedence when both are present. Redeploy after saving either setting.
 
 `GEMINI_MODEL` can select a supported Flash text/vision model explicitly. With
 no override, an unavailable default triggers discovery of Google's currently
-available Flash/Lite models and one retry. Pro, image-generation, audio and
+available Flash/Lite models and up to two replacements after model 404s. Pro, image-generation, audio and
 live models are excluded. Authentication failures and quota errors do not
 trigger a model switch.
 

@@ -196,9 +196,10 @@ function cacheFor(fetchImpl) {
 }
 
 function modelRank(name) {
-  if (name === "gemini-2.5-flash-lite") return 100_000;
-  const version = Number(/^gemini-(\d+(?:\.\d+)?)-/.exec(name)?.[1] || 0);
-  return (name.includes("-lite") ? 10_000 : 0) + (!name.includes("preview") ? 1000 : 0) + version * 10;
+  const version = /^gemini-(\d+)(?:\.(\d+))?-/.exec(name);
+  const currentAlias = name.endsWith("-latest") ? 100_000_000 : 0;
+  return currentAlias + Number(version?.[1] || 0) * 100_000 + Number(version?.[2] || 0) * 1000
+    + (!name.includes("preview") ? 100 : 0) + (name.includes("-lite") ? 10 : 0);
 }
 
 async function discoverModel(fetchImpl, apiKey, signal, excluded) {
@@ -218,12 +219,11 @@ async function discoverModel(fetchImpl, apiKey, signal, excluded) {
       const name = entry.name.slice(7);
       if (name.length <= 100 && MODEL_SLUG.test(name) && name !== excluded && Array.isArray(entry.supportedGenerationMethods) && entry.supportedGenerationMethods.includes("generateContent")) available.add(name);
     }
-    if (available.has("gemini-2.5-flash-lite")) break;
     if (!result.nextPageToken) break;
     if (typeof result.nextPageToken !== "string" || result.nextPageToken.length > 2048) throw new PrescriptionVisionError(502, "The handwriting reader returned an invalid model list.");
     pageToken = result.nextPageToken;
   }
-  return [...available].sort((a,b) => modelRank(b) - modelRank(a) || b.localeCompare(a))[0] || "";
+  return [...available].sort((a,b) => modelRank(b) - modelRank(a) || b.localeCompare(a));
 }
 
 // The caller must enforce explicit per-upload external-processing consent.
@@ -281,12 +281,21 @@ export async function readPrescriptionVision(buffer, {
       });
       let response = await generate(selectedModel);
       if (response.status === 404 && !explicitModel) {
+        console.warn(`Handwriting model ${selectedModel} rejected: HTTP 404.`);
         await response.body?.cancel?.().catch(() => {});
         cache.delete(scope);
         const discovered = await discoverModel(fetchImpl, apiKeyHeader, controller.signal, selectedModel);
-        if (!discovered) throw new PrescriptionVisionError(503, "The configured handwriting model is unavailable and no supported Flash model was found. Check the provider connection.");
-        selectedModel = discovered;
-        response = await generate(selectedModel);
+        if (!discovered.length) throw new PrescriptionVisionError(503, "The configured handwriting model is unavailable and no supported Flash model was found. Check the provider connection.");
+        // At most three distinct generation attempts, all under the one request
+        // deadline. Only model-not-found errors may select another catalog model.
+        for (const alternative of discovered.slice(0, 2)) {
+          if (response.status !== 404) break;
+          await response.body?.cancel?.().catch(() => {});
+          selectedModel = alternative;
+          response = await generate(selectedModel);
+          if (response.status === 404) console.warn(`Handwriting model ${selectedModel} rejected: HTTP 404.`);
+        }
+        if (response.status === 404) console.warn(`Handwriting available Flash catalog: ${discovered.slice(0, 20).join(", ")}.`);
         if (response.ok) {
           if (cache.size >= 64) cache.delete(cache.keys().next().value);
           cache.set(scope, { model: selectedModel, expires: Date.now() + 10 * 60_000 });
@@ -303,7 +312,7 @@ export async function readPrescriptionVision(buffer, {
           const reasons = [...(Array.isArray(diagnostic.error?.details) ? diagnostic.error.details : []).map(detail => detail?.reason), diagnostic.error?.status];
           reason = reasons.find(value => known.has(value)) || "UNKNOWN";
         } catch { /* Error responses never need their raw body displayed. */ }
-        console.warn(`Handwriting provider rejected request: HTTP ${response.status}; ${reason}.`);
+        console.warn(`Handwriting provider rejected model ${selectedModel}: HTTP ${response.status}; ${reason}.`);
         if (response.status === 401 || reason === "API_KEY_INVALID" || reason === "UNAUTHENTICATED")
           throw new PrescriptionVisionError(503, "Google rejected the saved handwriting API key. Check the private key setting.");
         if (response.status === 403)
