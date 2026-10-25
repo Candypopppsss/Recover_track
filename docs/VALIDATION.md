@@ -38,7 +38,9 @@ The full **116 Node tests**, **20-case browser suite** and **21 Python tests** p
 
 Live checks at [recovertrack-pink.vercel.app](https://recovertrack-pink.vercel.app/) confirmed HTTP 200 readiness with encrypted PostgreSQL storage, registration, authenticated sessions and actual built-in OCR on a fictional prescription. Extraction created a draft without scheduling medication. Unreviewed confirmation was rejected; reviewed confirmation created two medication courses and eight doses. Reloading restored the saved records, and logout protected them from an anonymous request. No real patient data was used in these checks.
 
-The Google key is configured privately as a Sensitive environment variable, and the app detects the optional handwriting reader. An actual, consented fictional-image request returned HTTP 404 for the configured Google model. Model selection is under repair, so successful handwriting extraction is **not yet verified**. Built-in OCR remains available. Provider configuration alone does not establish recognition accuracy.
+The Google key is configured privately as a Sensitive environment variable. The original Google model returned HTTP 404, and its replacement rejected the HTTP schema format. Bounded model discovery and JSON compatibility resolved both failures without changing the server's medication validation or review gate.
+
+A live, consented request using `gemini-flash-lite-latest` extracted two medications from a generated blue cursive-style prescription in **3.97 seconds**. Names, strengths, amounts, BID/QD frequencies, explicit clock times and written durations matched the fictional reference. Unreviewed confirmation was rejected; reviewed confirmation created **two courses and 13 doses**, which persisted after reload. A separate fictional image omitted clock times and duration; those fields remained blank and no extra schedule was created. Logout restored anonymous access rejection. These are functional tests with generated images, not validation of actual physician handwriting or clinical accuracy. No real patient data was submitted and no paid plan was enabled.
 
 ## Vercel function verification
 

@@ -70,9 +70,13 @@ entire prescription before storing medication records or doses.
 Regression tests cover the parser, real OCR on fictional printed cards, image
 limits and worker timeout, source linkage, review enforcement, daily scheduling,
 provider consent, mocked vision responses and browser upload/review flows.
-The vision integration needs a configured key for an actual provider test;
-mocked tests do not measure handwriting accuracy. No real prescription or
-patient record is committed as a test fixture.
+The production vision integration passed an actual provider test on 25 October
+2026 using `gemini-flash-lite-latest`: two medications from a generated blue
+cursive-style image matched their fictional reference, and confirmation created
+13 scheduled doses. A second image kept omitted clock times and duration blank.
+These functional checks and mocked tests do not measure real physician
+handwriting accuracy. No real prescription or patient record is committed as a
+test fixture. See [validation results](VALIDATION.md#current-verification--25-october-2026).
 
 A comparison using the same 20 generated printed cards and bundled Tesseract.js
 improved exact matches across the five medication fields from 82/100 to 87/100;
