@@ -68,6 +68,28 @@ test("large scans cannot silently leave medication rows out of the prepared plan
   assert.equal(state.medications.length,0);assert.equal(state.doses.length,0);assert.equal(state.prescriptions.length,0);
 });
 
+test("scans with more than six written clock times cannot silently omit doses", async (t) => {
+  const times=["00:00","03:00","06:00","09:00","12:00","15:00","18:00","21:00"];
+  const {agent}=await setup(t,[medicine({
+    frequency:"",times,
+    sourceText:`MED-SCAN-A 10 mg 1 tablet at ${times.join(" ")} for 3 days`,
+  })],422);
+  const state=(await agent.get("/api/state").expect(200)).body;
+  assert.equal(state.prescriptions.length,0);
+  assert.equal(state.medications.length,0);
+  assert.equal(state.doses.length,0);
+});
+
+test("invalid, repeated or malformed written times fail before any partial course is stored", async (t) => {
+  for(const times of [["08:00","28:00"],["08:00","08:00"],"08:00"]){
+    const {agent}=await setup(t,[medicine({times})],422);
+    const state=(await agent.get("/api/state").expect(200)).body;
+    assert.equal(state.prescriptions.length,0);
+    assert.equal(state.medications.length,0);
+    assert.equal(state.doses.length,0);
+  }
+});
+
 test("automatic confirmation requires explicit review and cannot confirm twice", async (t) => {
   const { agent, draft } = await setup(t);
   await confirm(agent, draft.id, { reviewed: false }).expect(400);

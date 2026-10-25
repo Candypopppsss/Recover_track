@@ -1273,9 +1273,15 @@ export async function createApp(options = {}) {
         .map((m, i) => {
           const frequency = String(m.frequency || "").slice(0, 120);
           const instructions = String(m.instructions || "").slice(0, 500);
-          const times = Array.isArray(m.times)
-            ? [...new Set(m.times.filter(t => typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].slice(0, 6).sort()
-            : [];
+          // Never turn a partially valid clock list into a complete course.
+          // Every written time must survive extraction or the scan stays out
+          // of scheduling, including courses above the supported daily limit.
+          const writtenTimes = m.times == null ? [] : m.times;
+          if (!Array.isArray(writtenTimes) || writtenTimes.length > 6 ||
+              writtenTimes.some(t => typeof t !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) ||
+              new Set(writtenTimes).size !== writtenTimes.length)
+            fail(422, "The written dose times could not all be supported. No schedule was created. Ask your care team to check the plan or scan a clearer image.");
+          const times = [...writtenTimes].sort();
           const scheduleWarnings = getDailyScheduleWarnings({
             frequency,
             dose: String(m.dose || ""),
