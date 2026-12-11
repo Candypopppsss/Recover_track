@@ -8,7 +8,7 @@ const endpoint = "https://recovertrack-test.cognitiveservices.azure.com";
 const env = {
   AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: endpoint,
   AZURE_DOCUMENT_INTELLIGENCE_KEY: "fictional-key",
-  GEMINI_API_KEY: "fictional-google-key",
+  GEMINI_API_KEY: "test-google",
 };
 const model = endpoint + "/documentintelligence/documentModels/prebuilt-read";
 const job = model + "/analyzeResults/0e49604a-2d8e-4b15-b6b8-bb456e5d3e0a?api-version=2024-11-30";
