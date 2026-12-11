@@ -50,7 +50,7 @@ establish that a recognized drug name or dose is correct.
 3. On each upload, explicitly select handwriting recognition and agree to send
    that image to Google. The built-in reader stays the default.
 
-This uses a Gemini Flash model with a structured response. If the default
+This uses Gemini 3.5 Flash-Lite by default with a structured response. If the default
 model is unavailable, the server lists Google's currently available Flash/Lite
 models and tries up to two replacements under the same time limit. It excludes Pro,
 image-generation, live and audio models. An explicit `GEMINI_MODEL` override

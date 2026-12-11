@@ -53,17 +53,19 @@ test("saved sensitive-variable spelling works without copying the key and canoni
 
 test("vision request pins HTTPS model, keeps key out of URL, and treats image text as untrusted data", async () => {
   const result = await call({ fetchImpl: mockReader(baseMedicine(), (url, options) => {
-    assert.equal(url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+    assert.equal(url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent");
     assert.ok(!url.includes(key));
     assert.equal(options.headers["x-goog-api-key"], key);
     const body = JSON.parse(options.body);
     assert.match(body.systemInstruction.parts[0].text, /untrusted document data/);
     assert.match(body.systemInstruction.parts[0].text, /Never infer a usual dose or course length/);
     assert.equal(body.generationConfig.responseMimeType, "application/json");
+    assert.equal(body.generationConfig.temperature, undefined);
+    assert.equal(body.generationConfig.thinkingConfig, undefined);
     assert.equal(body.contents[0].parts[1].inlineData.data, bytes.toString("base64"));
     assert.equal(body.contents[0].parts[1].inlineData.mimeType, "image/png");
   }) });
-  assert.equal(result.engine, "gemini-2.5-flash");
+  assert.equal(result.engine, "gemini-3.5-flash-lite");
   assert.equal(result.confidenceScore, null);
   assert.equal(result.medications[0].reviewRequired, true);
   assert.equal(result.medications[0].name, "MED-A");
@@ -220,7 +222,7 @@ test("retired default discovers an available Flash model, retries once and cache
       { name: "models/gemini-3-flash-preview", supportedGenerationMethods: ["generateContent"] },
       { name: "models/gemini-2.5-flash-lite", supportedGenerationMethods: ["generateContent"] },
     ] });
-    if (url.includes("/gemini-2.5-flash:")) return new Response("", { status: 404 });
+    if (url.includes("/gemini-3.5-flash-lite:")) return new Response("", { status: 404 });
     assert.ok(url.endsWith("/gemini-3-flash-preview:generateContent"));
     assert.equal(JSON.parse(options.body).generationConfig.thinkingConfig, undefined);
     return success(url, options);
@@ -235,7 +237,7 @@ test("retired default discovers an available Flash model, retries once and cache
   assert.ok(requests[3].url.endsWith("/gemini-3-flash-preview:generateContent"));
   await call({ fetchImpl, apiKey: "other-test-project" });
   assert.equal(requests.length, 7);
-  assert.ok(requests[4].url.endsWith("/gemini-2.5-flash:generateContent"));
+  assert.ok(requests[4].url.endsWith("/gemini-3.5-flash-lite:generateContent"));
 });
 
 test("permission and quota errors never trigger model discovery or another generation", async (t) => {
@@ -289,7 +291,7 @@ test("a discovered latest Flash model is returned as the actual engine", async (
       { name: "models/gemini-3.1-flash-lite-preview", supportedGenerationMethods: ["generateContent"] },
       { name: "models/gemini-3-flash-preview", supportedGenerationMethods: ["generateContent"] },
     ] });
-    if (url.includes("/gemini-2.5-flash:")) return new Response("", { status: 404 });
+    if (url.includes("/gemini-3.5-flash-lite:")) return new Response("", { status: 404 });
     return success(url, options);
   } });
   assert.equal(result.engine, "gemini-3.1-flash-lite-preview");
@@ -303,7 +305,7 @@ test("discovery scans beyond old Lite models and selects the current version on 
       pages++;
       return pages === 1 ? Response.json({ models: [{ name: "models/gemini-2.5-flash-lite", supportedGenerationMethods: ["generateContent"] }], nextPageToken: "next-page" }) : Response.json({ models: [{ name: "models/gemini-3.1-flash-lite-preview", supportedGenerationMethods: ["generateContent"] }] });
     }
-    if (url.includes("/gemini-2.5-flash:")) return new Response("", { status: 404 });
+    if (url.includes("/gemini-3.5-flash-lite:")) return new Response("", { status: 404 });
     assert.ok(url.endsWith("/gemini-3.1-flash-lite-preview:generateContent"));
     return success(url, options);
   } });

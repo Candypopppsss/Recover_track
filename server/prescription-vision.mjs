@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { getPrescriptionDurationStatus } from "./prescription-duration.mjs";
 
 const API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const MODEL_SLUG = /^gemini-(?:\d+(?:\.\d+)?-)?flash(?:-lite)?(?:-(?:latest|preview(?:-\d{2}-\d{2})?|\d{3}|\d{2}-\d{2}))?$/;
 const modelCaches = new WeakMap();
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -318,7 +318,7 @@ export async function readPrescriptionVision(buffer, {
           { inlineData: { mimeType, data: buffer.toString("base64") } },
         ] }],
         generationConfig: {
-          temperature: 0, maxOutputTokens: 8192,
+          maxOutputTokens: 8192,
           responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA,
         },
       };
@@ -333,10 +333,8 @@ export async function readPrescriptionVision(buffer, {
         signal: controller.signal,
         body: JSON.stringify({ ...payload,
           ...(jsonCompatibility ? { systemInstruction: { parts: [{ text: `${SYSTEM_PROMPT}\nYour JSON output must follow this exact trusted schema:\n${JSON.stringify(RESPONSE_SCHEMA)}` }] } } : {}),
-          generationConfig: {
-          ...(jsonCompatibility ? jsonConfig : payload.generationConfig),
-          ...(name === DEFAULT_MODEL ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-        } }),
+          generationConfig: jsonCompatibility ? jsonConfig : payload.generationConfig,
+        }),
       });
       };
       let response = await generate(selectedModel, useJsonCompatibility);
