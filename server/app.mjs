@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { z } from "zod";
 import { createStore } from "./store.mjs";
 import { createIntelligenceRequest } from "./intelligence-node.mjs";
-import { visionConfigured } from "./prescription-vision.mjs";
+import { handwritingConsentMatches, handwritingProvider } from "./prescription-handwriting.mjs";
 import { analyzePrescription, getDailyScheduleWarnings } from "./prescription-parser.mjs";
 import { buildPrescriptionPlan } from "./prescription-plan.mjs";
 import { getPrescriptionDurationStatus } from "./prescription-duration.mjs";
@@ -1270,9 +1270,10 @@ export async function createApp(options = {}) {
       .send("\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\r\n"));
   });
   app.get("/api/prescriptions/capabilities", caregiver, (_req, res) => {
+    const provider = handwritingProvider();
     res.json({
-      handwritingAvailable: visionConfigured(),
-      handwritingProvider: visionConfigured() ? "Google Gemini" : null,
+      handwritingAvailable: provider !== null,
+      handwritingProvider: provider,
       builtin: "Tesseract.js",
     });
   });
@@ -1285,10 +1286,15 @@ export async function createApp(options = {}) {
       const reader = req.body.reader || "builtin";
       if (!["builtin", "vision"].includes(reader))
         fail(400, "Choose a supported prescription reader.");
-      if (reader === "vision" && req.body.externalProcessingConsent !== "true")
-        fail(400, "Agree to image processing by Google before using handwriting recognition.");
-      if (reader === "vision" && !visionConfigured())
-        fail(503, "Handwriting recognition is not connected. The built-in reader remains available.");
+      const provider = reader === "vision" ? handwritingProvider() : null;
+      if (reader === "vision") {
+        if (req.body.externalProcessingConsent !== "true")
+          fail(400, "Agree to external image processing before using handwriting recognition.");
+        if (!provider)
+          fail(503, "Handwriting recognition is not connected. The built-in reader remains available.");
+        if (!handwritingConsentMatches(provider, req.body.externalProcessingConsent, req.body.externalProcessingProvider))
+          fail(400, "The handwriting provider changed. Reopen the scanner and review the consent notice.");
+      }
       const bytes = req.file.buffer;
       const png = bytes
         .subarray(0, 8)
@@ -1304,7 +1310,10 @@ export async function createApp(options = {}) {
         );
       const form = new FormData();
       form.append("reader", reader);
-      if (reader === "vision") form.append("externalProcessingConsent", "true");
+      if (reader === "vision") {
+        form.append("externalProcessingConsent", "true");
+        form.append("externalProcessingProvider", provider);
+      }
       form.append(
         "file",
         new Blob([bytes], {

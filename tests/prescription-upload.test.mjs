@@ -90,6 +90,29 @@ test("invalid readers and unconsented or unconfigured external reading are rejec
   assert.equal((await agent.get("/api/state").expect(200)).body.prescriptions.length, 0);
 });
 
+test("Azure capability rejects stale Google consent before contacting a provider", async (t) => {
+  const endpoint = "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT";
+  const key = "AZURE_DOCUMENT_INTELLIGENCE_KEY";
+  const previous = { [endpoint]: process.env[endpoint], [key]: process.env[key] };
+  process.env[endpoint] = "https://recovertrack-test.cognitiveservices.azure.com";
+  process.env[key] = "fictional-test-key";
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const { agent, ocrCalls } = await setup(t);
+  const capabilities = await agent.get("/api/prescriptions/capabilities").expect(200);
+  assert.equal(capabilities.body.handwritingProvider, "Microsoft Azure");
+  await upload(agent, { reader: "vision", externalProcessingConsent: "true" }).expect(400);
+  await upload(agent, {
+    reader: "vision", externalProcessingConsent: "true", externalProcessingProvider: "Google Gemini",
+  }).expect(400);
+  assert.equal(ocrCalls.length, 0);
+  assert.equal((await agent.get("/api/state").expect(200)).body.prescriptions.length, 0);
+});
+
 test("upload preserves extraction provenance and marks missing course length without inventing a duration", async (t) => {
   const { agent, ocrCalls } = await setup(t, [candidate({ durationDays: null, dose: "", sourceText: "MED-UP-A 10 mg BID" })]);
   const result = await upload(agent).expect(201);

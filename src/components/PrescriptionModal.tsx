@@ -133,7 +133,8 @@ export default function PrescriptionModal({
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  const [handwritingAvailable, setHandwritingAvailable] = useState(false);
+  const [handwritingProvider, setHandwritingProvider] = useState<string | null>(null);
+  const [failedHandwritingFile, setFailedHandwritingFile] = useState<File | null>(null);
   const [useHandwriting, setUseHandwriting] = useState(false);
   const [planReviewed, setPlanReviewed] = useState(false);
   const [acceptedSuggestedTimes, setAcceptedSuggestedTimes] = useState(false);
@@ -148,9 +149,10 @@ export default function PrescriptionModal({
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    api<{ handwritingAvailable: boolean }>("/prescriptions/capabilities", {signal: controller.signal})
+    api<{ handwritingAvailable: boolean; handwritingProvider: string | null }>("/prescriptions/capabilities", {signal: controller.signal})
       .then((result) => {
-        if (!controller.signal.aborted) setHandwritingAvailable(result.handwritingAvailable === true);
+        if (!controller.signal.aborted)
+          setHandwritingProvider(result.handwritingAvailable === true ? result.handwritingProvider : null);
       })
       .catch(() => { /* Built-in OCR remains available without a provider. */ });
     return () => controller.abort();
@@ -201,9 +203,10 @@ export default function PrescriptionModal({
       reviewed: false,
     } : item));
   }
-  async function readFile(file?: File) {
+  async function readFile(file?: File, forceBuiltin = false) {
     if (!file) return;
     setError("");
+    setFailedHandwritingFile(null);
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
       setError(
         "Please choose a JPG, PNG, or WebP image. PDF and HEIC are not supported.",
@@ -227,9 +230,12 @@ export default function PrescriptionModal({
     setBusy(true);
     const data = new FormData();
     data.append("file", file);
-    data.append("reader", useHandwriting && handwritingAvailable ? "vision" : "builtin");
-    if (useHandwriting && handwritingAvailable)
+    const provider = !forceBuiltin && useHandwriting ? handwritingProvider : null;
+    data.append("reader", provider ? "vision" : "builtin");
+    if (provider) {
       data.append("externalProcessingConsent", "true");
+      data.append("externalProcessingProvider", provider);
+    }
     try {
       const result = await api<UploadResult>("/prescriptions/upload", {
         method: "POST",
@@ -255,7 +261,10 @@ export default function PrescriptionModal({
       );
       setMode(result.plan ? "preview" : "manual");
     } catch (err) {
-      if (!controller.signal.aborted) setError((err as Error).message);
+      if (!controller.signal.aborted) {
+        setError((err as Error).message);
+        if (provider) setFailedHandwritingFile(file);
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -438,12 +447,12 @@ export default function PrescriptionModal({
           </button>
         </div>
       )}
-      {!medication && handwritingAvailable && mode !== "preview" && (
+      {!medication && handwritingProvider && mode !== "preview" && (
         <label className="check-row prescription-handwriting-consent">
           <input type="checkbox" checked={useHandwriting} disabled={busy}
             onChange={(event) => setUseHandwriting(event.target.checked)} />
           <span><strong>Use handwriting recognition</strong><br />
-            Send this prescription image to Google for extraction. Google’s data-use terms apply.
+            Send this prescription image to {handwritingProvider} for extraction. The provider’s data-use terms apply.
           </span>
         </label>
       )}
@@ -489,6 +498,14 @@ export default function PrescriptionModal({
             </button>
             <small>JPG, PNG or WebP · Up to 4 MB</small>
           </div>
+          {failedHandwritingFile && (
+            <button type="button" className="button secondary" disabled={busy} onClick={() => {
+              setUseHandwriting(false);
+              void readFile(failedHandwritingFile, true);
+            }}>
+              Retry with built-in reader
+            </button>
+          )}
           <p className="subtle-note">
             <Info size={13} />
             Use a close, well-lit image with the full medication instructions.

@@ -41,6 +41,14 @@ establish that a recognized drug name or dose is correct.
 
 ## Optional handwriting reader
 
+Azure Document Intelligence (F0) is preferred when both Azure settings are present.
+It transcribes the image, then RecoverTrack parses the text into a review draft.
+When Azure does not return a readable duration, the draft requires review and does
+not offer an open-ended schedule. See [the deployment settings](DEPLOYMENT.md#handwriting-recognition)
+for connection details. You can retry a failed cloud scan using the built-in reader.
+
+To use Google Gemini instead:
+
 1. Create a Google AI Studio API key in a project using its free quota. Do not
    enable billing or upgrade the plan for this application.
 2. Add `GEMINI_API_KEY` to private Vercel Production environment variables and
@@ -68,7 +76,7 @@ paid provider or silently switch providers. Free availability depends on the
 Google account's current limits and terms.
 
 The app does not retain uploaded image files. When the optional reader is
-selected, Google's processing and retention terms apply to its copy. Draft
+selected, the named provider's processing and retention terms apply to its copy. Draft
 text and source lines use the existing encrypted application storage until
 confirmation, when the draft extraction is removed.
 

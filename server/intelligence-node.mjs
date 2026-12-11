@@ -4,7 +4,8 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { parsePrescription, analyzePrescription } from "./prescription-parser.mjs";
 import { readPrescriptionImage, PrescriptionOcrError } from "./prescription-ocr.mjs";
-import { readPrescriptionVision, visionConfigured, PrescriptionVisionError } from "./prescription-vision.mjs";
+import { PrescriptionVisionError } from "./prescription-vision.mjs";
+import { handwritingConsentMatches, handwritingProvider, readPrescriptionHandwriting } from "./prescription-handwriting.mjs";
 export { parsePrescription };
 import {
   addDays,
@@ -238,10 +239,16 @@ export function createIntelligenceRequest({
         const reader = form.get("reader") || "builtin";
         if (!["builtin", "vision"].includes(reader))
           throw new IntelligenceError(400, "Choose a supported prescription reader");
-        if (reader === "vision" && form.get("externalProcessingConsent") !== "true")
-          throw new IntelligenceError(400, "Agree to image processing by Google before using handwriting recognition");
-        if (reader === "vision" && !visionConfigured())
-          throw new IntelligenceError(503, "Handwriting recognition is not connected. Use the built-in reader or contact the project owner.");
+        const provider = handwritingProvider();
+        if (reader === "vision") {
+          const consent = form.get("externalProcessingConsent");
+          if (consent !== "true")
+            throw new IntelligenceError(400, "Agree to external image processing before using handwriting recognition.");
+          if (!provider)
+            throw new IntelligenceError(503, "Handwriting recognition is not connected. Use the built-in reader or contact the project owner.");
+          if (!handwritingConsentMatches(provider, consent, form.get("externalProcessingProvider")))
+            throw new IntelligenceError(400, "The handwriting provider changed. Reopen the scanner and review the consent notice.");
+        }
         if (!file || typeof file.arrayBuffer !== "function")
           throw new IntelligenceError(422, "Choose a prescription image");
         if (!MIME_TYPES.has(file.type))
@@ -255,7 +262,7 @@ export function createIntelligenceRequest({
           throw new IntelligenceError(413, "Image must be 4 MB or smaller");
         const image = Buffer.from(await file.arrayBuffer());
         const result = reader === "vision"
-          ? await readPrescriptionVision(image, { mimeType: file.type })
+          ? await readPrescriptionHandwriting(image, { mimeType: file.type, provider })
           : await readPrescriptionImage(image);
         const text = result.text || "";
         const confidence = result.confidence ?? result.confidenceScore ?? null;
@@ -271,7 +278,7 @@ export function createIntelligenceRequest({
           extraction: {
             status: medications.length ? "review_required" : "unreadable",
             medicationCount: medications.length,
-            handwritingAvailable: visionConfigured(),
+            handwritingAvailable: provider !== null,
           },
           warning: medications.length
             ? "Check the extracted names, doses and course details against the image before confirming. Missing instructions have been left blank."

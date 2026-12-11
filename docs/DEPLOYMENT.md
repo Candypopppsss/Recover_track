@@ -50,7 +50,15 @@ The earlier connection failure came from a deployment with MongoDB variables and
 
 ### Handwriting recognition
 
-The built-in reader needs no provider key. Optional handwriting recognition uses
+The built-in reader needs no provider key. To prefer Microsoft Azure for
+handwriting recognition, create a Document Intelligence resource on the **F0**
+tier. Add its HTTPS resource endpoint as `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`
+and its key as a private `AZURE_DOCUMENT_INTELLIGENCE_KEY` in Vercel Production,
+then redeploy. The scanner names Microsoft before each consented upload.
+Test with a fictional image first. The app requests deletion of the provider
+job after reading it. Azure's standard retention applies if early deletion fails.
+
+Without Azure configured, optional Google handwriting recognition uses
 the private `GEMINI_API_KEY` Production variable and requires explicit consent
 on each upload before sending an image to Google. The existing sensitive
 variable spelling `Gemini_API_Key` is also accepted; Vercel does not allow
@@ -70,7 +78,7 @@ establish provider connectivity or recognition accuracy.
 ### Runtime limits
 
 - Uploads are limited to 4 MB, leaving room for multipart overhead under the function request limit. Resize larger photos or enter medication details manually.
-- Built-in OCR uses Tesseract.js/WASM with bundled English data and needs no external provider, model download or Python host. Optional handwriting recognition uses Google only after explicit upload consent. Cold starts and OCR must fit within the 60-second function duration.
+- Built-in OCR uses Tesseract.js/WASM with bundled English data and needs no external provider, model download or Python host. Optional handwriting recognition uses the provider named in the upload consent. Cold starts and OCR must fit within the 60-second function duration.
 - PostgreSQL stores accounts, sessions, drafts, schedules and records. Database-backed coordination protects mutations across function instances. Keep within the provider's storage, compute and connection quotas.
 - Reminders are request-driven. An open app polls for updates; no reminders run when there are no requests, and no background notification is delivered to a closed app.
 - Vercel Hobby is intended for personal, non-commercial use and has function, transfer and build quotas. Neon Free has compute, storage and connection limits. The current project was deployed with these Free/Hobby plans. Neither tier guarantees uninterrupted operation or permanent free hosting, and this setup does not authorize an upgrade, payment or trial.

@@ -7,9 +7,9 @@ const candidate = {
   frequency: "BID", instructions: "", times: [], durationDays: 5,
 };
 
-async function openScanner(page: Page, handwritingAvailable = false) {
+async function openScanner(page: Page, handwritingAvailable = false, provider = "Google Gemini") {
   await page.route("**/api/prescriptions/capabilities", (route) => route.fulfill({
-    json: { handwritingAvailable, handwritingProvider: handwritingAvailable ? "Google Gemini" : null, builtin: "Tesseract.js" },
+    json: { handwritingAvailable, handwritingProvider: handwritingAvailable ? provider : null, builtin: "Tesseract.js" },
   }));
   await page.goto("/demo");
   await page.getByRole("button", { name: "Caregiver", exact: true }).click();
@@ -90,4 +90,23 @@ test("external handwriting extraction requires an explicit unchecked consent cho
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1]).toContain('name="reader"\r\n\r\nvision');
   expect(bodies[1]).toContain('name="externalProcessingConsent"\r\n\r\ntrue');
+});
+
+test("a failed Azure scan can retry the same file without external processing", async ({ page }) => {
+  const bodies: string[] = [];
+  await page.route("**/api/prescriptions/upload", (route) => {
+    bodies.push(route.request().postDataBuffer()?.toString("utf8") || "");
+    return route.fulfill({ status: 502, json: { error: "Reader unavailable" } });
+  });
+  const modal = await openScanner(page, true, "Microsoft Azure");
+  const consent = modal.getByRole("checkbox", { name: /Microsoft Azure/ });
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await modal.getByLabel("Prescription image", { exact: true }).setInputFiles(image);
+  await modal.getByRole("button", { name: "Retry with built-in reader" }).click();
+  await expect.poll(() => bodies.length).toBe(2);
+  expect(bodies[0]).toContain('name="externalProcessingProvider"\r\n\r\nMicrosoft Azure');
+  expect(bodies[1]).toContain('name="reader"\r\n\r\nbuiltin');
+  expect(bodies[1]).not.toContain('name="externalProcessingConsent"');
+  expect(bodies[1]).toContain('filename="prescription-test.png"');
 });

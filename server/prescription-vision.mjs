@@ -156,12 +156,12 @@ function guardMedication(medication, fullText) {
   return result;
 }
 
-async function limitedBody(response) {
+export async function limitedBody(response, maxBytes = MAX_RESPONSE_BYTES) {
   const declared = Number(response.headers?.get?.("content-length") || 0);
-  if (declared > MAX_RESPONSE_BYTES) throw new PrescriptionVisionError(502, "Handwriting reader returned an oversized response. Try a clearer, cropped image.");
+  if (declared > maxBytes) throw new PrescriptionVisionError(502, "Handwriting reader returned an oversized response. Try a clearer, cropped image.");
   if (!response.body?.getReader) {
     const text = await response.text();
-    if (Buffer.byteLength(text) > MAX_RESPONSE_BYTES) throw new PrescriptionVisionError(502, "Handwriting reader returned an oversized response. Try a clearer, cropped image.");
+    if (Buffer.byteLength(text) > maxBytes) throw new PrescriptionVisionError(502, "Handwriting reader returned an oversized response. Try a clearer, cropped image.");
     return text;
   }
   const reader = response.body.getReader();
@@ -172,7 +172,7 @@ async function limitedBody(response) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel().catch(() => {});
         throw new PrescriptionVisionError(502, "Handwriting reader returned an oversized response. Try a clearer, cropped image.");
       }
@@ -184,7 +184,7 @@ async function limitedBody(response) {
   }
 }
 
-async function validateImage(buffer, mimeType) {
+export async function validateImage(buffer, mimeType) {
   let image;
   try {
     image = sharp(buffer, { animated: true, limitInputPixels: 20_000_000, failOn: "error" });
